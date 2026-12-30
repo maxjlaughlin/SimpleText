@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "editor_tab.h"
+#include "find_bar.h"
 
 class MainWindow : public wxFrame {
 public:
@@ -27,6 +28,11 @@ private:
     };
 
     void BuildMenus();
+    void BuildEditCommands(wxMenu* edit, wxMenu* search);
+    // The text field with the keyboard, if the editor does not have it.
+    wxTextEntry* FocusedField() const;
+    void GoToLine();
+    void ShowCommandPalette();
     EditorTab* AddTab();
     EditorTab* Tab(size_t index) const;
     EditorTab* Current() const;
@@ -55,6 +61,7 @@ private:
     void OnClose(wxCloseEvent& event);
 
     wxAuiNotebook* tabs_ = nullptr;
+    FindBar* find_ = nullptr;
     std::unique_ptr<wxFileConfig> config_;
     wxFileHistory recent_;
     std::vector<ClosedTab> closed_;

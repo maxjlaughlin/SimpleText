@@ -12,6 +12,6 @@ C++17, wxWidgets 3.4.0 (wxStyledTextCtrl = Scintilla), CMake. CI: `.github/workf
 - Linux (development only, not a release target) needs `libgtk-3-dev`.
 
 ## Conventions
-- `src/file_io.*`, `src/file_argument.*` and `src/language.*` stay free of wxWidgets so they can be tested alone.
+- `src/file_io.*`, `src/file_argument.*`, `src/language.*` and `src/line_tools.*` stay free of wxWidgets so they can be tested alone.
 - Never change a user's bytes on load/save; refuse files that can't round-trip.
 - Keep it light: no web views, no network access, no telemetry.

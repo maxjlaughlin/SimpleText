@@ -6,6 +6,7 @@
 #include <string>
 
 #include "highlight.h"
+#include "line_tools.h"
 
 namespace {
 // Highlighting and folding make very large files sluggish.
@@ -35,6 +36,17 @@ EditorTab::EditorTab(wxWindow* parent, int untitledNumber)
     SetScrollWidth(1);
     SetScrollWidthTracking(true);
     SetTabWidth(4);
+
+    // Ctrl+click adds a cursor; Alt+drag selects a column.
+    SetMultipleSelection(true);
+    SetAdditionalSelectionTyping(true);
+    SetMultiPaste(wxSTC_MULTIPASTE_EACH);
+    SetVirtualSpaceOptions(wxSTC_VS_RECTANGULARSELECTION);
+
+    Bind(wxEVT_STC_CHARADDED, [this](wxStyledTextEvent& event) {
+        event.Skip();
+        AutoIndent(event.GetKey());
+    });
 
     simpletext::Document empty;
     empty.lineEnding = PlatformLineEnding();
@@ -119,4 +131,128 @@ void EditorTab::UpdateLineNumberWidth() {
     const int digits = std::max(3, static_cast<int>(std::to_string(GetLineCount()).size()));
     const int width = TextWidth(wxSTC_STYLE_LINENUMBER, wxString('9', digits + 1));
     if (width != GetMarginWidth(0)) SetMarginWidth(0, width);
+}
+
+void EditorTab::TransformLines(bool wholeFileIfNoSelection,
+                               const std::function<std::string(const std::string&)>& change) {
+    int start = GetSelectionStart();
+    int end = GetSelectionEnd();
+    if (start == end && wholeFileIfNoSelection) {
+        start = 0;
+        end = GetTextLength();
+    } else {
+        // A selection that stops at the start of a line does not include that line.
+        int last = LineFromPosition(end);
+        if (last > LineFromPosition(start) && end == PositionFromLine(last)) --last;
+        start = PositionFromLine(LineFromPosition(start));
+        end = last + 1 < GetLineCount() ? PositionFromLine(last + 1) : GetTextLength();
+    }
+    if (start == end) return;
+
+    const wxCharBuffer raw = GetTextRangeRaw(start, end);
+    const std::string before(raw.data(), static_cast<size_t>(end - start));
+    const std::string after = change(before);
+    if (after == before) return;  // leave the file unmodified
+
+    const bool hadSelection = GetSelectionStart() != GetSelectionEnd();
+    const int caret = GetCurrentPos();
+    const int firstVisible = GetFirstVisibleLine();
+    SetTargetStart(start);
+    SetTargetEnd(end);
+    ReplaceTargetRaw(after.data(), static_cast<int>(after.size()));
+    if (hadSelection) {
+        SetSelection(start, start + static_cast<int>(after.size()));
+    } else {
+        GotoPos(PositionBefore(PositionAfter(std::min(caret, GetTextLength()))));
+    }
+    SetFirstVisibleLine(firstVisible);
+}
+
+void EditorTab::SortLines() { TransformLines(true, simpletext::SortLines); }
+
+void EditorTab::RemoveDuplicateLines() {
+    TransformLines(true, simpletext::RemoveDuplicateLines);
+}
+
+void EditorTab::TrimTrailingWhitespace() {
+    TransformLines(true, simpletext::TrimTrailingWhitespace);
+}
+
+void EditorTab::ConvertIndentation(bool tabs) {
+    const int width = GetTabWidth();
+    TransformLines(true, [tabs, width](const std::string& text) {
+        return tabs ? simpletext::IndentWithTabs(text, width)
+                    : simpletext::IndentWithSpaces(text, width);
+    });
+    SetUseTabs(tabs);  // new indentation should match
+}
+
+void EditorTab::ToggleComment() {
+    const auto marks = simpletext::CommentsFor(language_);
+    TransformLines(false, [marks](const std::string& text) {
+        return simpletext::ToggleComment(text, marks.open, marks.close);
+    });
+}
+
+void EditorTab::AddNextOccurrence() {
+    if (GetSelectionEmpty()) {
+        const int pos = GetCurrentPos();
+        SetSelection(WordStartPosition(pos, true), WordEndPosition(pos, true));
+        return;
+    }
+    SetSearchFlags(wxSTC_FIND_MATCHCASE);
+    TargetWholeDocument();
+    MultipleSelectAddNext();
+    EnsureCaretVisible();
+}
+
+void EditorTab::CompleteWord() {
+    const int pos = GetCurrentPos();
+    const int start = WordStartPosition(pos, true);
+    if (start == pos) return;
+    const wxCharBuffer text = GetTextRaw();
+    const auto words = simpletext::WordsStartingWith(
+        std::string(text.data(), static_cast<size_t>(GetTextLength())),
+        GetTextRange(start, pos).utf8_string(), 500);
+    if (words.empty()) return;
+
+    wxString list;
+    for (const std::string& word : words) {
+        if (!list.empty()) list += '\n';
+        list += wxString::FromUTF8(word);
+    }
+    AutoCompSetSeparator('\n');
+    AutoCompSetOrder(wxSTC_ORDER_PERFORMSORT);
+    AutoCompShow(pos - start, list);
+}
+
+void EditorTab::HighlightBraces() {
+    const auto brace = [this](int at) {
+        const int c = at >= 0 && at < GetTextLength() ? GetCharAt(at) : 0;
+        return c != 0 && std::string("()[]{}").find(static_cast<char>(c)) != std::string::npos;
+    };
+    const int pos = GetCurrentPos();
+    const int at = brace(pos - 1) ? pos - 1 : brace(pos) ? pos : -1;
+    if (at < 0) {
+        BraceHighlight(wxSTC_INVALID_POSITION, wxSTC_INVALID_POSITION);
+        return;
+    }
+    const int match = BraceMatch(at);
+    if (match == wxSTC_INVALID_POSITION) {
+        BraceBadLight(at);
+    } else {
+        BraceHighlight(at, match);
+    }
+}
+
+// A new line starts with the same indentation as the one above it.
+void EditorTab::AutoIndent(int character) {
+    const int newline = GetEOLMode() == wxSTC_EOL_CR ? '\r' : '\n';
+    if (character != newline || GetSelections() != 1) return;
+    const int line = GetCurrentLine();
+    if (line == 0) return;
+    const wxString above = GetLine(line - 1);
+    size_t length = 0;
+    while (length < above.length() && (above[length] == ' ' || above[length] == '\t')) ++length;
+    if (length > 0) ReplaceSelection(above.Left(length));
 }

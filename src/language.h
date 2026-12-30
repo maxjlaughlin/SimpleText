@@ -24,4 +24,12 @@ static_assert(kLanguageCount == static_cast<int>(Language::Yaml) + 1);
 // declaration). fileName has no folder part and may be empty.
 Language DetectLanguage(const std::string& fileName, const std::string& firstLine);
 
+// What starts and ends a comment. open is empty if the language has none, and
+// close is empty for comments that run to the end of the line.
+struct CommentMarks {
+    const char* open;
+    const char* close;
+};
+CommentMarks CommentsFor(Language language);
+
 }  // namespace simpletext

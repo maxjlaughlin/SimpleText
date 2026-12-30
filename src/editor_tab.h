@@ -3,6 +3,8 @@
 
 #include <wx/stc/stc.h>
 
+#include <functional>
+
 #include "file_io.h"
 #include "language.h"
 
@@ -32,8 +34,23 @@ public:
 
     void UpdateLineNumberWidth();
 
+    // These act on the selected lines, or the whole file if nothing is selected.
+    void SortLines();
+    void RemoveDuplicateLines();
+    void TrimTrailingWhitespace();
+    void ConvertIndentation(bool tabs);
+    // Acts on the selected lines, or the line with the caret.
+    void ToggleComment();
+    void AddNextOccurrence();
+    // Offers words from this file that complete the one before the caret.
+    void CompleteWord();
+    void HighlightBraces();
+
 private:
     void DetectLanguage();
+    void TransformLines(bool wholeFileIfNoSelection,
+                        const std::function<std::string(const std::string&)>& change);
+    void AutoIndent(int character);
     void Restyle();
 
     simpletext::Language language_ = simpletext::Language::PlainText;

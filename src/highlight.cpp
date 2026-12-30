@@ -391,6 +391,11 @@ void ApplyHighlighting(wxStyledTextCtrl& editor, Language language, bool dark) {
     editor.StyleSetBackground(wxSTC_STYLE_LINENUMBER, wxColour(theme.margin));
     editor.SetCaretForeground(wxColour(theme.text));
     editor.SetSelBackground(true, wxColour(theme.selection));
+    editor.SetAdditionalCaretForeground(wxColour(theme.text));
+    editor.StyleSetBackground(wxSTC_STYLE_BRACELIGHT, wxColour(theme.selection));
+    editor.StyleSetBold(wxSTC_STYLE_BRACELIGHT, true);
+    editor.StyleSetForeground(wxSTC_STYLE_BRACEBAD, wxColour(theme.kind[kError]));
+    editor.StyleSetBold(wxSTC_STYLE_BRACEBAD, true);
 
     SetLanguage(editor, theme, language);
     // After the lexer: fold settings belong to it and are lost when it changes.

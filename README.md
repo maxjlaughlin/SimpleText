@@ -2,7 +2,7 @@
 
 A small, native text and code editor for macOS and Windows. See [PLAN.md](PLAN.md) for where it is headed.
 
-**Status:** milestone 3. Syntax coloring and folding for common languages, light and dark themes, tabs, recent files, opening by drag and drop or from the command line, and UTF-8, UTF-16 and Windows-1252 text with any line ending. No find and replace yet.
+**Status:** milestone 4. Find and replace with regular expressions, line tools, multiple cursors, a command palette (Ctrl/Cmd+Shift+P), syntax coloring and folding for common languages, light and dark themes, tabs, recent files, opening by drag and drop or from the command line, and UTF-8, UTF-16 and Windows-1252 text with any line ending. No session restore or find in files yet.
 
 ## Build
 
@@ -21,6 +21,12 @@ cmake --build build --config Release --parallel
 The first build downloads and compiles wxWidgets, so it takes several minutes.
 
 The app is at `build/bin/SimpleText.app` on Mac and `build\bin\Release\SimpleText.exe` on Windows.
+
+## Editing notes
+
+- Ctrl/Cmd+click adds a cursor; Alt/Option+drag selects a column.
+- Regular expressions match within one line. In the replacement, `\1` to `\9` are the captured groups.
+- Line tools work on the selected lines, or the whole file if nothing is selected.
 
 ## Open files from a terminal
 

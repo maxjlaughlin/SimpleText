@@ -5,12 +5,15 @@
 #include <wx/filename.h>
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
+#include <wx/sizer.h>
 #include <wx/settings.h>
 #include <wx/stdpaths.h>
+#include <wx/textdlg.h>
 
 #include <functional>
 #include <string>
 
+#include "command_palette.h"
 #include "file_argument.h"
 
 namespace {
@@ -26,6 +29,26 @@ enum {
     ID_THEME_SYSTEM,  // the three theme ids stay together
     ID_THEME_LIGHT,
     ID_THEME_DARK,
+    ID_FIND,
+    ID_REPLACE,
+    ID_FIND_NEXT,
+    ID_FIND_PREVIOUS,
+    ID_GO_TO_LINE,
+    ID_PALETTE,
+    ID_DUPLICATE,
+    ID_MOVE_UP,
+    ID_MOVE_DOWN,
+    ID_DELETE_LINE,
+    ID_SORT,
+    ID_UNIQUE,
+    ID_TRIM,
+    ID_UPPERCASE,
+    ID_LOWERCASE,
+    ID_TO_SPACES,
+    ID_TO_TABS,
+    ID_COMMENT,
+    ID_NEXT_OCCURRENCE,
+    ID_COMPLETE,
     ID_ENCODING,                    // one id per simpletext::Encoding, in order
     ID_LANGUAGE = ID_ENCODING + 100,  // one id per simpletext::Language, in order
 };
@@ -104,6 +127,15 @@ MainWindow::MainWindow() : wxFrame(nullptr, wxID_ANY, "SimpleText") {
     tabs_ = new wxAuiNotebook(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                               wxAUI_NB_TOP | wxAUI_NB_TAB_MOVE | wxAUI_NB_SCROLL_BUTTONS |
                                   wxAUI_NB_CLOSE_ON_ALL_TABS | wxAUI_NB_MIDDLE_CLICK_CLOSE);
+    find_ = new FindBar(this, {[this] { return tabs_->GetPageCount(); },
+                               [this] { return static_cast<size_t>(tabs_->GetSelection()); },
+                               [this](size_t i) { return Tab(i); },
+                               [this](size_t i) { tabs_->SetSelection(i); }});
+    find_->Hide();
+    auto* layout = new wxBoxSizer(wxVERTICAL);
+    layout->Add(tabs_, wxSizerFlags(1).Expand());
+    layout->Add(find_, wxSizerFlags().Expand());
+    SetSizer(layout);
     BuildMenus();
 
     tabs_->Bind(wxEVT_AUINOTEBOOK_PAGE_CHANGED, [this](wxAuiNotebookEvent& event) {
@@ -177,6 +209,8 @@ void MainWindow::BuildMenus() {
     edit->Append(wxID_PASTE, "&Paste\tCtrl+V");
     edit->AppendSeparator();
     edit->Append(wxID_SELECTALL, "Select &All\tCtrl+A");
+    auto* search = new wxMenu;
+    BuildEditCommands(edit, search);
 
     auto* format = new wxMenu;
     format->AppendRadioItem(ID_EOL_CRLF, "Windows line endings (CRLF)");
@@ -208,6 +242,7 @@ void MainWindow::BuildMenus() {
     auto* bar = new wxMenuBar;
     bar->Append(file, "&File");
     bar->Append(edit, "&Edit");
+    bar->Append(search, "&Search");
     bar->Append(format, "F&ormat");
     bar->Append(display, "&View");
     bar->Append(view, "&Tabs");
@@ -226,12 +261,48 @@ void MainWindow::BuildMenus() {
     on(wxID_CLOSE, [this] { CloseTab(Current()); });
     on(ID_REOPEN, [this] { ReopenClosedTab(); });
     on(wxID_EXIT, [this] { Close(); });
-    on(wxID_UNDO, [this] { Current()->Undo(); });
-    on(wxID_REDO, [this] { Current()->Redo(); });
-    on(wxID_CUT, [this] { Current()->Cut(); });
-    on(wxID_COPY, [this] { Current()->Copy(); });
-    on(wxID_PASTE, [this] { Current()->Paste(); });
-    on(wxID_SELECTALL, [this] { Current()->SelectAll(); });
+    on(wxID_UNDO, [this] {
+        if (wxTextEntry* field = FocusedField()) {
+            field->Undo();
+        } else {
+            Current()->Undo();
+        }
+    });
+    on(wxID_REDO, [this] {
+        if (wxTextEntry* field = FocusedField()) {
+            field->Redo();
+        } else {
+            Current()->Redo();
+        }
+    });
+    on(wxID_CUT, [this] {
+        if (wxTextEntry* field = FocusedField()) {
+            field->Cut();
+        } else {
+            Current()->Cut();
+        }
+    });
+    on(wxID_COPY, [this] {
+        if (wxTextEntry* field = FocusedField()) {
+            field->Copy();
+        } else {
+            Current()->Copy();
+        }
+    });
+    on(wxID_PASTE, [this] {
+        if (wxTextEntry* field = FocusedField()) {
+            field->Paste();
+        } else {
+            Current()->Paste();
+        }
+    });
+    on(wxID_SELECTALL, [this] {
+        if (wxTextEntry* field = FocusedField()) {
+            field->SelectAll();
+        } else {
+            Current()->SelectAll();
+        }
+    });
     on(ID_NEXT_TAB, [this] { SwitchTab(true); });
     on(ID_PREVIOUS_TAB, [this] { SwitchTab(false); });
     on(ID_CLEAR_RECENT, [this] {
@@ -266,6 +337,7 @@ void MainWindow::BuildMenus() {
     for (int i = 0; i < 3; ++i) {
         on(ID_THEME_SYSTEM + i, [this, i] {
             theme_ = i;
+            GetMenuBar()->Check(ID_THEME_SYSTEM + i, true);
             config_->Write("/theme", theme_);
             config_->Flush();
             ApplyTheme();
@@ -289,6 +361,108 @@ void MainWindow::BuildMenus() {
             OpenFile(path);
         },
         recent_.GetBaseId(), recent_.GetBaseId() + recent_.GetMaxFiles() - 1);
+}
+
+void MainWindow::BuildEditCommands(wxMenu* edit, wxMenu* search) {
+    // Cmd+H hides the app on a Mac, and Cmd+G means "find next" there.
+#ifdef __WXOSX__
+    const char* const replaceKey = "\tCtrl+Alt+F";
+    const char* const nextKey = "\tCtrl+G";
+    const char* const previousKey = "\tCtrl+Shift+G";
+    const char* const lineKey = "\tCtrl+L";
+#else
+    const char* const replaceKey = "\tCtrl+H";
+    const char* const nextKey = "\tF3";
+    const char* const previousKey = "\tShift+F3";
+    const char* const lineKey = "\tCtrl+G";
+#endif
+    search->Append(ID_FIND, "&Find...\tCtrl+F");
+    search->Append(ID_REPLACE, wxString("&Replace...") + replaceKey);
+    search->Append(ID_FIND_NEXT, wxString("Find &Next") + nextKey);
+    search->Append(ID_FIND_PREVIOUS, wxString("Find &Previous") + previousKey);
+    search->AppendSeparator();
+    search->Append(ID_GO_TO_LINE, wxString("&Go to Line...") + lineKey);
+    search->Append(ID_PALETTE, "&Command Palette...\tCtrl+Shift+P");
+
+    auto* lines = new wxMenu;
+    lines->Append(ID_DUPLICATE, "&Duplicate\tCtrl+D");
+    lines->Append(ID_MOVE_UP, "Move &Up\tAlt+Up");
+    lines->Append(ID_MOVE_DOWN, "Move Do&wn\tAlt+Down");
+    lines->Append(ID_DELETE_LINE, "De&lete\tCtrl+Shift+K");
+    lines->AppendSeparator();
+    lines->Append(ID_SORT, "&Sort");
+    lines->Append(ID_UNIQUE, "&Remove Duplicates");
+    lines->Append(ID_TRIM, "&Trim Trailing Whitespace");
+    lines->AppendSeparator();
+    lines->Append(ID_TO_SPACES, "Indent with S&paces");
+    lines->Append(ID_TO_TABS, "Indent with T&abs");
+
+    edit->AppendSeparator();
+    edit->AppendSubMenu(lines, "&Lines");
+    edit->Append(ID_UPPERCASE, "UPPERCASE\tCtrl+Shift+U");
+    edit->Append(ID_LOWERCASE, "lowercase\tCtrl+U");
+    edit->Append(ID_COMMENT, "Toggle Co&mment\tCtrl+/");
+    edit->Append(ID_NEXT_OCCURRENCE, "Add Next &Occurrence\tCtrl+Shift+D");
+    edit->Append(ID_COMPLETE, "Complete &Word\tRawCtrl+Space");
+
+    const auto on = [this](int id, auto action) {
+        Bind(wxEVT_MENU, [action](wxCommandEvent&) { action(); }, id);
+    };
+    on(ID_FIND, [this] { find_->Open(false); });
+    on(ID_REPLACE, [this] { find_->Open(true); });
+    on(ID_FIND_NEXT, [this] { find_->FindNext(true); });
+    on(ID_FIND_PREVIOUS, [this] { find_->FindNext(false); });
+    on(ID_GO_TO_LINE, [this] { GoToLine(); });
+    on(ID_PALETTE, [this] { ShowCommandPalette(); });
+    // These change the text, so they must not fire while typing in the find bar.
+    const auto onText = [this, on](int id, auto action) {
+        on(id, [this, action] {
+            if (!FocusedField()) action(Current());
+        });
+    };
+    onText(ID_DUPLICATE, [](EditorTab* tab) { tab->SelectionDuplicate(); });
+    onText(ID_MOVE_UP, [](EditorTab* tab) { tab->MoveSelectedLinesUp(); });
+    onText(ID_MOVE_DOWN, [](EditorTab* tab) { tab->MoveSelectedLinesDown(); });
+    onText(ID_DELETE_LINE, [](EditorTab* tab) { tab->LineDelete(); });
+    onText(ID_SORT, [](EditorTab* tab) { tab->SortLines(); });
+    onText(ID_UNIQUE, [](EditorTab* tab) { tab->RemoveDuplicateLines(); });
+    onText(ID_TRIM, [](EditorTab* tab) { tab->TrimTrailingWhitespace(); });
+    onText(ID_TO_SPACES, [](EditorTab* tab) { tab->ConvertIndentation(false); });
+    onText(ID_TO_TABS, [](EditorTab* tab) { tab->ConvertIndentation(true); });
+    onText(ID_UPPERCASE, [](EditorTab* tab) { tab->UpperCase(); });
+    onText(ID_LOWERCASE, [](EditorTab* tab) { tab->LowerCase(); });
+    onText(ID_COMMENT, [](EditorTab* tab) { tab->ToggleComment(); });
+    onText(ID_NEXT_OCCURRENCE, [](EditorTab* tab) { tab->AddNextOccurrence(); });
+    onText(ID_COMPLETE, [](EditorTab* tab) { tab->CompleteWord(); });
+}
+
+wxTextEntry* MainWindow::FocusedField() const {
+    return dynamic_cast<wxTextCtrl*>(wxWindow::FindFocus());
+}
+
+void MainWindow::GoToLine() {
+    EditorTab* tab = Current();
+    wxTextEntryDialog dialog(
+        this, wxString::Format("Line number (1 to %d), or line:column", tab->GetLineCount()),
+        "Go to Line");
+    if (dialog.ShowModal() != wxID_OK) return;
+    long line = 0, column = 1;
+    const wxString value = dialog.GetValue();
+    if (!value.BeforeFirst(':').ToLong(&line) || line < 1) return;
+    if (value.Contains(":") && (!value.AfterFirst(':').ToLong(&column) || column < 1)) return;
+    const int target = static_cast<int>(std::min<long>(line, tab->GetLineCount())) - 1;
+    tab->EnsureVisibleEnforcePolicy(target);
+    tab->GotoPos(tab->FindColumn(target, static_cast<int>(std::min<long>(column - 1, 1000000))));
+    tab->SetFirstVisibleLine(
+        std::max(0, tab->VisibleFromDocLine(target) - tab->LinesOnScreen() / 2));
+    tab->SetFocus();
+}
+
+void MainWindow::ShowCommandPalette() {
+    const int id = ChooseCommand(this);
+    if (id == wxID_NONE) return;
+    Current()->SetFocus();
+    wxPostEvent(this, wxCommandEvent(wxEVT_MENU, id));
 }
 
 EditorTab* MainWindow::Tab(size_t index) const {
@@ -317,7 +491,10 @@ EditorTab* MainWindow::AddTab() {
     tab->Bind(wxEVT_STC_SAVEPOINTREACHED, changed);
     tab->Bind(wxEVT_STC_SAVEPOINTLEFT, changed);
     tab->Bind(wxEVT_STC_CHANGE, [tab](wxStyledTextEvent&) { tab->UpdateLineNumberWidth(); });
-    tab->Bind(wxEVT_STC_UPDATEUI, [this](wxStyledTextEvent&) { UpdateStatus(); });
+    tab->Bind(wxEVT_STC_UPDATEUI, [this, tab](wxStyledTextEvent&) {
+        tab->HighlightBraces();
+        UpdateStatus();
+    });
 
     tab->SetDark(Dark());
     tabs_->AddPage(tab, tab->DisplayName(), true);

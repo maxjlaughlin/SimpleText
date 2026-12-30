@@ -92,6 +92,26 @@ std::string Interpreter(const std::string& line) {
 
 }  // namespace
 
+CommentMarks CommentsFor(Language language) {
+    switch (language) {
+        case Language::PlainText:
+        case Language::Json: return {"", ""};
+        case Language::Batch: return {"REM", ""};
+        case Language::Css: return {"/*", "*/"};
+        case Language::Html:
+        case Language::Markdown:
+        case Language::Xml: return {"<!--", "-->"};
+        case Language::PowerShell:
+        case Language::Python:
+        case Language::Ruby:
+        case Language::Shell:
+        case Language::Toml:
+        case Language::Yaml: return {"#", ""};
+        case Language::Sql: return {"--", ""};
+        default: return {"//", ""};
+    }
+}
+
 Language DetectLanguage(const std::string& fileName, const std::string& firstLine) {
     const std::string name = Lower(fileName);
     Language language = Find(kFileNames, name);
