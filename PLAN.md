@@ -16,6 +16,7 @@ Status: **plan only, nothing built yet.**
 | Language | C++17 | Compiles to a small native program |
 | Window, menus, dialogs | wxWidgets 3.4 | Native controls on both systems, dark mode on Windows |
 | Editing component | wxStyledTextCtrl (Scintilla + Lexilla, included in wxWidgets) | Scintilla is the engine Notepad++ uses |
+| JSON and XML | nlohmann/json and pugixml | Small, permissively licensed libraries |
 | Build | CMake, which downloads a pinned wxWidgets | No manual library install |
 | Automated builds | GitHub Actions | Ready-made Mac and Windows downloads |
 | Settings | One plain-text file | Easy to read, copy and back up |
@@ -52,6 +53,19 @@ idle memory under 50 MB.
 - Change case, trim trailing whitespace, convert tabs and spaces
 - Toggle comment, auto-indent, brace matching
 - Autocomplete from words already in the file
+
+**Command palette** (Ctrl/Cmd+Shift+P)
+- Search every menu action by name and run it, with its shortcut shown
+
+**Find in files**
+- Search a chosen folder, with regular expressions and file name filters
+- Results list that jumps to the matching line
+- Runs in the background, can be cancelled, skips binary files
+
+**JSON and XML tools**
+- Format or minify the file or selection
+- Validate and jump to the first error
+- Formatting keeps JSON key order and number text as written
 
 **Code display**
 - Syntax coloring, chosen from the file extension or first line, changeable by hand
@@ -108,9 +122,10 @@ Each one ends with something you can run.
 1. Window, one editor, open and save, builds on both systems in GitHub Actions
 2. Tabs, recent files, command line, encodings and line endings
 3. Syntax coloring, language detection, folding, themes
-4. Find and replace, line tools, multiple cursors
+4. Find and replace, line tools, multiple cursors, command palette
 5. Session restore, external change detection, settings
-6. Icons, packaging, first release
+6. Find in files, JSON and XML tools
+7. Icons, packaging, first release
 
 ## Risks
 
@@ -121,12 +136,9 @@ Each one ends with something you can run.
 
 ## Feature ideas (not yet accepted)
 
-- Command palette (Ctrl/Cmd+Shift+P)
-- Find in files across a folder
 - Folder sidebar
 - Compare two files side by side
 - Split view
-- Format and validate JSON and XML
 - Markdown preview
 - Bookmarks
 - Macro record and replay
