@@ -11,6 +11,7 @@ public:
 #endif
         window_ = new MainWindow();
         window_->Show();
+        window_->RestoreSession();
         for (int i = 1; i < argc; ++i) window_->OpenArgument(argv[i]);
         return true;
     }

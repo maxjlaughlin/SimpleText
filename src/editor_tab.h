@@ -7,6 +7,8 @@
 
 #include "file_io.h"
 #include "language.h"
+#include "session.h"
+#include "settings.h"
 
 class EditorTab : public wxStyledTextCtrl {
 public:
@@ -24,10 +26,26 @@ public:
     void ChooseLanguage(simpletext::Language language);
     simpletext::Language Language() const { return language_; }
     void SetDark(bool dark);
+    void Apply(const Settings& settings);
+
+    // What a later run needs to bring this tab back.
+    simpletext::SessionTab Describe();
+    // Brings back a tab with unsaved text.
+    void Restore(const simpletext::SessionTab& saved);
+    // Puts the caret and scroll position back.
+    void RestoreView(const simpletext::SessionTab& saved);
+
+    // Whether another program changed the file since it was read or written.
+    bool ChangedOnDisk();
+    // Takes the file as it is now as known, keeping this tab's text.
+    void KeepMine();
+    // Replaces the text with what was read from disk. Undo brings it back.
+    void Reload(const simpletext::Document& doc);
     const wxString& Path() const { return path_; }  // empty if never named
 
     wxString DisplayName() const;
     int UntitledNumber() const { return untitledNumber_; }
+    void SetUntitledNumber(int number) { untitledNumber_ = number; }
     bool IsModified();
     // An untouched Untitled tab, which opening a file may take over.
     bool IsPristine();
@@ -55,6 +73,9 @@ private:
 
     simpletext::Language language_ = simpletext::Language::PlainText;
     bool languageChosen_ = false;
+    bool differsFromDisk_ = false;  // unsaved in a way Undo cannot clear
+    simpletext::FileStamp stamp_;
+    wxFont font_;
     bool dark_ = false;
     wxString path_;
     int untitledNumber_;

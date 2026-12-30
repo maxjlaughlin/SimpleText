@@ -1,7 +1,7 @@
 # Handoff
 
 ## Current State
-Milestones 1 to 4 (of 7) are on branch `claude/bold-maxwell-wqza2x`: tabs, recent files, command line `file:line:col`, drag and drop, UTF-8/UTF-16/Windows-1252, line ending and encoding conversion, syntax coloring, language detection, folding, light/dark themes (View menu), find and replace, line and editing tools, multiple cursors, command palette.
+Milestones 1 to 5 (of 7) are on branch `claude/bold-maxwell-wqza2x`: tabs, recent files, command line `file:line:col`, drag and drop, UTF-8/UTF-16/Windows-1252, line ending and encoding conversion, syntax coloring, language detection, folding, light/dark themes (View menu), find and replace, line and editing tools, multiple cursors, command palette, session restore, outside-change detection, settings window, word wrap, whitespace and zoom.
 
 ## Recently Completed
 - 2026-12-30: milestone 1; user confirmed it on Windows (sharp after DPI fix).
@@ -11,10 +11,11 @@ Milestones 1 to 4 (of 7) are on branch `claude/bold-maxwell-wqza2x`: tabs, recen
 - Windows drag and drop: the no-entry report came from a stale milestone 1 exe, because milestone 2 failed to compile on Windows (`windows.h` min/max macros, fixed with `NOMINMAX`). Rebuilt, and the user confirmed that dragging a file onto the new build opens it. Drops are accepted on the text area only, not the tab strip or status bar. Mac untested.
 - Milestone 3 checked on Windows: C and HTML coloring, fold markers, both themes, choosing a language. Not checked: clicking a fold marker, the other languages, switching the Windows theme while running, Mac, Linux.
 - Milestone 4 checked on Windows: sort, remove duplicates, regex replace, invalid pattern, replace across tabs, toggle comment, go to line, add next occurrence, uppercase, command palette. Not checked: keyboard shortcuts, Ctrl+click and Alt+drag, Find Next/Previous, single Replace, auto-indent, brace matching, word completion, move/duplicate/delete line, tabs/spaces, Mac, Linux.
+- Milestone 5 checked on Windows: quit and relaunch with an unsaved tab, restore after the process was killed, outside-change prompt and Reload, Settings window opens, zoom, show whitespace. Not checked: changing a setting through the window, Keep My Version, deleted-file notice, save-over warning, two copies at once, Windows logoff, word wrap, Mac, Linux.
 - Mac/Windows CI never verified: first run sat queued with no runner (cause unknown). The repo API needs a sign-in and `gh` is not installed on the Windows PC.
 - Offered, not yet accepted: Consolas as the Windows editor font.
 - Gap: on Windows, each double-clicked file starts a new window (no single instance yet).
-- Milestone 5 (session restore, external change detection, settings) is next.
+- Milestone 6 (find in files, JSON and XML tools) is next.
 
 ## Key Decisions & Gotchas
 - `wx.rc` embeds no manifest unless `wxUSE_RC_MANIFEST` is 1; we add the `.manifest` file as a CMake source instead.
@@ -23,6 +24,7 @@ Milestones 1 to 4 (of 7) are on branch `claude/bold-maxwell-wqza2x`: tabs, recen
 - Scintilla keeps fold properties on the lexer, so set them after choosing the lexer. Files over 10 MB are left uncolored.
 - Edit menu shortcuts reach the whole window, so they check for a focused find field before touching the editor.
 - Word completion is on demand (Ctrl+Space) so Enter never accepts a suggestion by surprise.
+- Stored tabs live in the `session` folder beside `settings.ini`. Backups get new names on every write so an interrupted save keeps the previous session. Only the first running copy reads or writes it.
 - Tab-key shortcuts use `wxEVT_CHAR_HOOK`: menu accelerators with Tab fail on GTK.
 - Linux stripped binary was about 12.7 MB; measure the real download sizes from CI artifacts.
 - JSON formatting must keep key order and number text: RapidJSON parse-numbers-as-strings mode. Expat checks XML because pugixml is lenient.
@@ -30,5 +32,5 @@ Milestones 1 to 4 (of 7) are on branch `claude/bold-maxwell-wqza2x`: tabs, recen
 
 ## Relevant Files
 - `PLAN.md`, `README.md`, `CLAUDE.md`
-- `src/file_io.*`, `src/file_argument.*`, `src/language.*`, `src/line_tools.*` (no wx), `src/find_bar.*`, `src/command_palette.*`, `src/highlight.*` (colors and lexers), `src/editor_tab.*`, `src/main_window.*`, `src/app.cpp`, `packaging/Info.plist.in`
-- `tests/file_io_test.cpp`, `tests/language_test.cpp`, `tests/line_tools_test.cpp`, `.github/workflows/build.yml`
+- `src/file_io.*`, `src/file_argument.*`, `src/language.*`, `src/line_tools.*`, `src/session.*` (no wx), `src/settings.*`, `src/find_bar.*`, `src/command_palette.*`, `src/highlight.*` (colors and lexers), `src/editor_tab.*`, `src/main_window.*`, `src/app.cpp`, `packaging/Info.plist.in`
+- `tests/file_io_test.cpp`, `tests/language_test.cpp`, `tests/line_tools_test.cpp`, `tests/session_test.cpp`, `.github/workflows/build.yml`

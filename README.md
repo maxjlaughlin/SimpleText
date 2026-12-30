@@ -2,7 +2,7 @@
 
 A small, native text and code editor for macOS and Windows. See [PLAN.md](PLAN.md) for where it is headed.
 
-**Status:** milestone 4. Find and replace with regular expressions, line tools, multiple cursors, a command palette (Ctrl/Cmd+Shift+P), syntax coloring and folding for common languages, light and dark themes, tabs, recent files, opening by drag and drop or from the command line, and UTF-8, UTF-16 and Windows-1252 text with any line ending. No session restore or find in files yet.
+**Status:** milestone 5. Reopens your tabs, including unsaved ones, notices when another program changes an open file, and has a Settings window. Find and replace with regular expressions, line tools, multiple cursors, a command palette (Ctrl/Cmd+Shift+P), syntax coloring and folding for common languages, light and dark themes, tabs, recent files, opening by drag and drop or from the command line, and UTF-8, UTF-16 and Windows-1252 text with any line ending. No find in files or JSON and XML tools yet.
 
 ## Build
 
@@ -27,6 +27,12 @@ The app is at `build/bin/SimpleText.app` on Mac and `build\bin\Release\SimpleTex
 - Ctrl/Cmd+click adds a cursor; Alt/Option+drag selects a column.
 - Regular expressions match within one line. In the replacement, `\1` to `\9` are the captured groups.
 - Line tools work on the selected lines, or the whole file if nothing is selected.
+
+## Your tabs and settings
+
+Quitting does not ask you to save: tabs and unsaved text come back at the next start, and are also copied aside every few seconds in case of a crash. Closing a single tab still asks. Turn this off in Settings (Ctrl/Cmd+,). If a second copy of SimpleText is running, only the first remembers its tabs, and the second asks before closing.
+
+Settings and stored tabs are kept in `%APPDATA%\SimpleText` on Windows and in your user data folder on Mac.
 
 ## Open files from a terminal
 

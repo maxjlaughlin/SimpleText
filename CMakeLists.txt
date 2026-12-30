@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.24)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS to support")
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-project(SimpleText VERSION 0.4.0 LANGUAGES C CXX)
+project(SimpleText VERSION 0.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,7 +15,7 @@ option(SIMPLETEXT_BUILD_APP "Build the editor (downloads wxWidgets)" ON)
 include(CTest)
 
 add_library(simpletext_core STATIC src/file_argument.cpp src/file_io.cpp src/language.cpp
-    src/line_tools.cpp)
+    src/line_tools.cpp src/session.cpp)
 target_include_directories(simpletext_core PUBLIC src)
 
 if(SIMPLETEXT_BUILD_APP)
@@ -38,7 +38,8 @@ if(SIMPLETEXT_BUILD_APP)
     FetchContent_MakeAvailable(wxWidgets)
 
     add_executable(SimpleText WIN32 MACOSX_BUNDLE src/app.cpp src/command_palette.cpp
-        src/editor_tab.cpp src/find_bar.cpp src/highlight.cpp src/main_window.cpp)
+        src/editor_tab.cpp src/find_bar.cpp src/highlight.cpp src/main_window.cpp
+        src/settings.cpp)
     target_link_libraries(SimpleText PRIVATE simpletext_core wx::stc wx::aui wx::core wx::base)
 
     if(WIN32)
@@ -71,4 +72,8 @@ if(BUILD_TESTING)
     add_executable(line_tools_test tests/line_tools_test.cpp)
     target_link_libraries(line_tools_test PRIVATE simpletext_core)
     add_test(NAME line_tools COMMAND line_tools_test)
+
+    add_executable(session_test tests/session_test.cpp)
+    target_link_libraries(session_test PRIVATE simpletext_core)
+    add_test(NAME session COMMAND session_test)
 endif()

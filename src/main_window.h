@@ -5,6 +5,8 @@
 #include <wx/fileconf.h>
 #include <wx/filehistory.h>
 #include <wx/frame.h>
+#include <wx/snglinst.h>
+#include <wx/timer.h>
 
 #include <memory>
 #include <vector>
@@ -20,6 +22,8 @@ public:
     // A file that does not exist yet gets an empty tab under that name.
     void OpenArgument(const wxString& argument);
     void OpenFiles(const wxArrayString& paths);
+    // Reopens what was open last time. Call once, before opening arguments.
+    void RestoreSession();
 
 private:
     struct ClosedTab {
@@ -60,10 +64,27 @@ private:
 
     void OnClose(wxCloseEvent& event);
 
+    // Only one running copy remembers its tabs, so copies cannot overwrite
+    // each other's unsaved text.
+    bool KeepsSession() const;
+    // Writes the tabs out. False if the unsaved text is not safely stored.
+    bool StoreSession();
+    // Offers to reload the current tab if its file changed.
+    void CheckDisk();
+    void ApplySettings();
+    void SaveSettings();
+    void BuildViewCommands(wxMenu* view);
+
     wxAuiNotebook* tabs_ = nullptr;
     FindBar* find_ = nullptr;
     std::unique_ptr<wxFileConfig> config_;
     wxFileHistory recent_;
+    Settings settings_;
+    wxSingleInstanceChecker instance_;
+    std::filesystem::path sessionFolder_;
+    wxTimer backupTimer_;
+    bool sessionChanged_ = false;
+    bool askingAboutDisk_ = false;
     std::vector<ClosedTab> closed_;
     long theme_ = 0;  // 0 follows the system, 1 light, 2 dark
 };

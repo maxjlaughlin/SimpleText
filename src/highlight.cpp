@@ -375,15 +375,15 @@ void SetUpFolding(wxStyledTextCtrl& editor, const Theme& theme, bool enabled) {
 
 }  // namespace
 
-void ApplyHighlighting(wxStyledTextCtrl& editor, Language language, bool dark) {
+void ApplyHighlighting(wxStyledTextCtrl& editor, Language language, bool dark,
+                       const wxFont& font) {
     const Theme& theme = dark ? kDark : kLight;
 
     editor.FoldAll(wxSTC_FOLDACTION_EXPAND);  // nothing may stay hidden without a marker
     editor.ClearDocumentStyle();
 
     editor.StyleResetDefault();
-    editor.StyleSetFont(wxSTC_STYLE_DEFAULT,
-                        wxFont(wxFontInfo(11).Family(wxFONTFAMILY_TELETYPE)));
+    editor.StyleSetFont(wxSTC_STYLE_DEFAULT, font);
     editor.StyleSetForeground(wxSTC_STYLE_DEFAULT, wxColour(theme.text));
     editor.StyleSetBackground(wxSTC_STYLE_DEFAULT, wxColour(theme.background));
     editor.StyleClearAll();

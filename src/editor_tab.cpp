@@ -51,7 +51,86 @@ EditorTab::EditorTab(wxWindow* parent, int untitledNumber)
     simpletext::Document empty;
     empty.lineEnding = PlatformLineEnding();
     Load(empty);
+    Apply(Settings());
+}
+
+void EditorTab::Apply(const Settings& settings) {
+    wxFontInfo info(settings.fontSize);
+    info.Family(wxFONTFAMILY_TELETYPE);
+    if (!settings.font.empty()) info.FaceName(settings.font);
+    font_ = wxFont(info);
+    SetTabWidth(settings.tabWidth);
+    SetUseTabs(settings.useTabs);
+    SetWrapMode(settings.wordWrap ? wxSTC_WRAP_WORD : wxSTC_WRAP_NONE);
+    SetViewWhiteSpace(settings.showWhitespace ? wxSTC_WS_VISIBLEALWAYS : wxSTC_WS_INVISIBLE);
+    SetZoom(settings.zoom);
     Restyle();
+}
+
+simpletext::SessionTab EditorTab::Describe() {
+    simpletext::SessionTab saved;
+    saved.path = path_.utf8_string();
+    saved.untitled = untitledNumber_;
+    saved.caret = GetCurrentPos();
+    saved.firstLine = GetFirstVisibleLine();
+    saved.language = languageChosen_ ? static_cast<int>(language_) : -1;
+    saved.unsaved = IsModified();
+    if (saved.unsaved) {
+        saved.encoding = encoding_;
+        const int eol = GetEOLMode();
+        saved.lineEnding = eol == wxSTC_EOL_CRLF ? simpletext::LineEnding::CRLF
+                           : eol == wxSTC_EOL_CR ? simpletext::LineEnding::CR
+                                                 : simpletext::LineEnding::LF;
+        saved.stamp = stamp_;
+        const wxCharBuffer text = GetTextRaw();
+        saved.text.assign(text.data(), static_cast<size_t>(GetTextLength()));
+    }
+    return saved;
+}
+
+void EditorTab::Restore(const simpletext::SessionTab& saved) {
+    path_ = wxString::FromUTF8(saved.path);
+    simpletext::Document doc;
+    doc.text = saved.text;
+    doc.encoding = saved.encoding;
+    doc.lineEnding = saved.lineEnding;
+    Load(doc);
+    stamp_ = saved.stamp;
+    differsFromDisk_ = true;
+}
+
+void EditorTab::RestoreView(const simpletext::SessionTab& saved) {
+    if (saved.language >= 0 && saved.language < simpletext::kLanguageCount) {
+        ChooseLanguage(static_cast<simpletext::Language>(saved.language));
+    }
+    GotoPos(std::max(0, std::min(saved.caret, GetTextLength())));
+    SetFirstVisibleLine(saved.firstLine);
+}
+
+bool EditorTab::ChangedOnDisk() {
+    return !path_.empty() && simpletext::ChangedOnDisk(ToPath(path_), stamp_);
+}
+
+void EditorTab::KeepMine() {
+    stamp_ = simpletext::ReadStamp(ToPath(path_));
+    differsFromDisk_ = true;
+}
+
+void EditorTab::Reload(const simpletext::Document& doc) {
+    const int caret = GetCurrentPos();
+    const int firstLine = GetFirstVisibleLine();
+    SetEOLMode(doc.lineEnding == simpletext::LineEnding::CRLF ? wxSTC_EOL_CRLF
+               : doc.lineEnding == simpletext::LineEnding::CR ? wxSTC_EOL_CR
+                                                              : wxSTC_EOL_LF);
+    TargetWholeDocument();
+    ReplaceTargetRaw(doc.text.data(), static_cast<int>(doc.text.size()));
+    encoding_ = savedEncoding_ = doc.encoding;
+    differsFromDisk_ = false;
+    stamp_ = simpletext::ReadStamp(ToPath(path_));
+    SetSavePoint();
+    GotoPos(std::min(caret, GetTextLength()));
+    SetFirstVisibleLine(firstLine);
+    UpdateLineNumberWidth();
 }
 
 void EditorTab::SetPath(const wxString& path) {
@@ -82,12 +161,15 @@ void EditorTab::DetectLanguage() {
 
 void EditorTab::Restyle() {
     const bool tooLarge = GetTextLength() > kMaxHighlightedBytes;
-    ApplyHighlighting(*this, tooLarge ? simpletext::Language::PlainText : language_, dark_);
+    ApplyHighlighting(*this, tooLarge ? simpletext::Language::PlainText : language_, dark_,
+                      font_);
     UpdateLineNumberWidth();
 }
 
 void EditorTab::Load(const simpletext::Document& doc) {
     encoding_ = savedEncoding_ = doc.encoding;
+    differsFromDisk_ = false;
+    stamp_ = path_.empty() ? simpletext::FileStamp() : simpletext::ReadStamp(ToPath(path_));
     ClearAll();
     SetEOLMode(doc.lineEnding == simpletext::LineEnding::CRLF ? wxSTC_EOL_CRLF
                : doc.lineEnding == simpletext::LineEnding::CR ? wxSTC_EOL_CR
@@ -109,6 +191,8 @@ bool EditorTab::SaveTo(const wxString& newPath, std::string& error) {
 
     SetPath(newPath);
     savedEncoding_ = encoding_;
+    differsFromDisk_ = false;
+    stamp_ = simpletext::ReadStamp(ToPath(newPath));
     SetSavePoint();
     return true;
 }
@@ -120,7 +204,7 @@ wxString EditorTab::DisplayName() const {
 }
 
 bool EditorTab::IsModified() {
-    return GetModify() || encoding_ != savedEncoding_;
+    return GetModify() || encoding_ != savedEncoding_ || differsFromDisk_;
 }
 
 bool EditorTab::IsPristine() {

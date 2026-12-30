@@ -49,6 +49,11 @@ enum {
     ID_COMMENT,
     ID_NEXT_OCCURRENCE,
     ID_COMPLETE,
+    ID_WORD_WRAP,
+    ID_WHITESPACE,
+    ID_ZOOM_IN,
+    ID_ZOOM_OUT,
+    ID_ZOOM_RESET,
     ID_ENCODING,                    // one id per simpletext::Encoding, in order
     ID_LANGUAGE = ID_ENCODING + 100,  // one id per simpletext::Language, in order
 };
@@ -59,6 +64,7 @@ constexpr const char* kEncodingNames[] = {
 constexpr int kEncodingCount = static_cast<int>(sizeof(kEncodingNames) / sizeof(*kEncodingNames));
 
 constexpr size_t kMaxClosedTabs = 20;
+constexpr int kBackupMilliseconds = 3000;
 
 // Opens dropped files, and keeps the editor's own dragging of text working.
 class DropTarget : public wxDropTarget {
@@ -120,6 +126,10 @@ MainWindow::MainWindow() : wxFrame(nullptr, wxID_ANY, "SimpleText") {
     theme_ = config_->ReadLong("/theme", 0);
     if (theme_ < 0 || theme_ > 2) theme_ = 0;
 
+    settings_.Load(*config_);
+    sessionFolder_ = ToPath(wxFileName(dir, "session").GetFullPath());
+    instance_.Create("SimpleText-" + wxGetUserId());
+
     CreateStatusBar(4);
     const int widths[] = {-1, FromDIP(100), FromDIP(150), FromDIP(70)};
     SetStatusWidths(4, widths);
@@ -142,6 +152,8 @@ MainWindow::MainWindow() : wxFrame(nullptr, wxID_ANY, "SimpleText") {
         event.Skip();
         UpdateTitle();
         UpdateStatus();
+        sessionChanged_ = true;
+        CallAfter([this] { CheckDisk(); });
     });
     tabs_->Bind(wxEVT_AUINOTEBOOK_PAGE_CLOSE, [this](wxAuiNotebookEvent& event) {
         // Close it ourselves, after the notebook has finished with the click.
@@ -163,6 +175,22 @@ MainWindow::MainWindow() : wxFrame(nullptr, wxID_ANY, "SimpleText") {
     });
 
     AddTab();
+
+    Bind(wxEVT_ACTIVATE, [this](wxActivateEvent& event) {
+        event.Skip();
+        if (event.GetActive()) CallAfter([this] { CheckDisk(); });
+    });
+    // Shutting down or logging off does not go through the close button.
+    Bind(wxEVT_END_SESSION, [this](wxCloseEvent& event) {
+        event.Skip();
+        if (KeepsSession()) StoreSession();
+    });
+    // Unsaved text is copied aside every few seconds, in case of a crash.
+    backupTimer_.SetOwner(this);
+    Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+        if (sessionChanged_ && KeepsSession()) StoreSession();
+    });
+    backupTimer_.Start(kBackupMilliseconds);
 
     Bind(wxEVT_SYS_COLOUR_CHANGED, [this](wxSysColourChangedEvent& event) {
         event.Skip();
@@ -209,6 +237,8 @@ void MainWindow::BuildMenus() {
     edit->Append(wxID_PASTE, "&Paste\tCtrl+V");
     edit->AppendSeparator();
     edit->Append(wxID_SELECTALL, "Select &All\tCtrl+A");
+    edit->AppendSeparator();
+    edit->Append(wxID_PREFERENCES, "Se&ttings...\tCtrl+,");
     auto* search = new wxMenu;
     BuildEditCommands(edit, search);
 
@@ -233,6 +263,7 @@ void MainWindow::BuildMenus() {
     auto* display = new wxMenu;
     display->AppendSubMenu(language, "&Language");
     display->AppendSubMenu(theme, "&Theme");
+    BuildViewCommands(display);
 
     // RawCtrl is the Control key even on a Mac, where Cmd+Tab switches apps.
     auto* view = new wxMenu;
@@ -487,16 +518,31 @@ EditorTab* MainWindow::AddTab() {
         CallAfter([this, paths] { OpenFiles(paths); });
     }));
 
-    const auto changed = [this, tab](wxStyledTextEvent&) { UpdateTab(tab); };
+    const auto changed = [this, tab](wxStyledTextEvent&) {
+        sessionChanged_ = true;
+        UpdateTab(tab);
+    };
     tab->Bind(wxEVT_STC_SAVEPOINTREACHED, changed);
     tab->Bind(wxEVT_STC_SAVEPOINTLEFT, changed);
-    tab->Bind(wxEVT_STC_CHANGE, [tab](wxStyledTextEvent&) { tab->UpdateLineNumberWidth(); });
+    tab->Bind(wxEVT_STC_CHANGE, [this, tab](wxStyledTextEvent&) {
+        sessionChanged_ = true;
+        tab->UpdateLineNumberWidth();
+    });
+    // Ctrl+wheel zooms one editor; the others follow.
+    tab->Bind(wxEVT_STC_ZOOM, [this, tab](wxStyledTextEvent&) {
+        tab->UpdateLineNumberWidth();
+        if (tab->GetZoom() == settings_.zoom) return;
+        settings_.zoom = tab->GetZoom();
+        for (size_t i = 0; i < tabs_->GetPageCount(); ++i) Tab(i)->SetZoom(settings_.zoom);
+        SaveSettings();
+    });
     tab->Bind(wxEVT_STC_UPDATEUI, [this, tab](wxStyledTextEvent&) {
         tab->HighlightBraces();
         UpdateStatus();
     });
 
     tab->SetDark(Dark());
+    tab->Apply(settings_);
     tabs_->AddPage(tab, tab->DisplayName(), true);
     tab->SetFocus();
     UpdateTitle();
@@ -613,6 +659,11 @@ bool MainWindow::WriteTo(EditorTab* tab, const wxString& path) {
     }
 
     std::string error;
+    if (path == tab->Path() && tab->ChangedOnDisk() && wxFileName::FileExists(path) &&
+        wxMessageBox(path + "\n\nAnother program changed this file. Save over its changes?",
+                     "SimpleText", wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES) {
+        return false;
+    }
     if (!tab->SaveTo(path, error)) {
         wxMessageBox("Could not save " + wxFileName(path).GetFullName() + ".\n\n" +
                          wxString(error.c_str(), wxConvLocal),
@@ -722,7 +773,9 @@ void MainWindow::UpdateStatus() {
 }
 
 void MainWindow::OnClose(wxCloseEvent& event) {
-    if (event.CanVeto()) {
+    // With the tabs safely stored there is nothing to ask about.
+    const bool stored = KeepsSession() && StoreSession();
+    if (!stored && event.CanVeto()) {
         for (size_t i = 0; i < tabs_->GetPageCount(); ++i) {
             if (!ConfirmDiscard(Tab(i))) {
                 event.Veto();
@@ -730,5 +783,148 @@ void MainWindow::OnClose(wxCloseEvent& event) {
             }
         }
     }
+    backupTimer_.Stop();
     Destroy();
+}
+
+void MainWindow::BuildViewCommands(wxMenu* view) {
+    view->AppendSeparator();
+    view->AppendCheckItem(ID_WORD_WRAP, "&Word Wrap");
+    view->AppendCheckItem(ID_WHITESPACE, "Show W&hitespace");
+    view->AppendSeparator();
+    view->Append(ID_ZOOM_IN, "Zoom &In\tCtrl++");
+    view->Append(ID_ZOOM_OUT, "Zoom &Out\tCtrl+-");
+    view->Append(ID_ZOOM_RESET, "&Reset Zoom\tCtrl+0");
+    view->Check(ID_WORD_WRAP, settings_.wordWrap);
+    view->Check(ID_WHITESPACE, settings_.showWhitespace);
+
+    const auto on = [this](int id, auto action) {
+        Bind(wxEVT_MENU, [this, action](wxCommandEvent&) {
+            action();
+            ApplySettings();
+        }, id);
+    };
+    // Flip the setting itself: the command palette does not toggle menu marks.
+    on(ID_WORD_WRAP, [this] { settings_.wordWrap = !settings_.wordWrap; });
+    on(ID_WHITESPACE, [this] { settings_.showWhitespace = !settings_.showWhitespace; });
+    on(ID_ZOOM_IN, [this] { settings_.zoom = std::min(settings_.zoom + 1, 20); });
+    on(ID_ZOOM_OUT, [this] { settings_.zoom = std::max(settings_.zoom - 1, -10); });
+    on(ID_ZOOM_RESET, [this] { settings_.zoom = 0; });
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) {
+        if (!EditSettings(this, settings_)) return;
+        ApplySettings();
+        sessionChanged_ = true;
+        // Turned off: forget what was stored.
+        if (!settings_.restoreSession && instance_.IsAnotherRunning() == false) {
+            simpletext::ClearSession(sessionFolder_);
+        }
+    }, wxID_PREFERENCES);
+}
+
+void MainWindow::ApplySettings() {
+    for (size_t i = 0; i < tabs_->GetPageCount(); ++i) Tab(i)->Apply(settings_);
+    GetMenuBar()->Check(ID_WORD_WRAP, settings_.wordWrap);
+    GetMenuBar()->Check(ID_WHITESPACE, settings_.showWhitespace);
+    SaveSettings();
+}
+
+void MainWindow::SaveSettings() {
+    settings_.Save(*config_);
+    config_->Flush();
+}
+
+bool MainWindow::KeepsSession() const {
+    return settings_.restoreSession && !instance_.IsAnotherRunning();
+}
+
+bool MainWindow::StoreSession() {
+    simpletext::Session session;
+    for (size_t i = 0; i < tabs_->GetPageCount(); ++i) {
+        if (Tab(i)->IsPristine()) continue;
+        if (static_cast<int>(i) == tabs_->GetSelection()) {
+            session.active = static_cast<int>(session.tabs.size());
+        }
+        session.tabs.push_back(Tab(i)->Describe());
+    }
+    std::string error;
+    if (!simpletext::SaveSession(sessionFolder_, session, error)) return false;
+    sessionChanged_ = false;
+    return true;
+}
+
+void MainWindow::RestoreSession() {
+    if (!KeepsSession()) return;
+    simpletext::Session session;
+    const bool complete = simpletext::LoadSession(sessionFolder_, session);
+    if (!complete) {
+        // Set the folder aside so the next backup cannot delete anything in it.
+        std::error_code ec;
+        std::filesystem::path aside = sessionFolder_;
+        aside += "-recovered-" + std::to_string(wxGetUTCTime());
+        std::filesystem::copy(sessionFolder_, aside, ec);
+    }
+
+    EditorTab* active = nullptr;
+    for (size_t i = 0; i < session.tabs.size(); ++i) {
+        const simpletext::SessionTab& saved = session.tabs[i];
+        const wxString path = wxString::FromUTF8(saved.path);
+        EditorTab* tab = nullptr;
+        if (saved.unsaved) {
+            tab = Current()->IsPristine() ? Current() : AddTab();
+            tab->Restore(saved);
+        } else if (wxFileName::FileExists(path)) {
+            tab = OpenFile(path);
+        }
+        if (!tab) continue;
+        if (path.empty()) tab->SetUntitledNumber(saved.untitled);
+        tab->RestoreView(saved);
+        UpdateTab(tab);
+        if (static_cast<int>(i) == session.active) active = tab;
+    }
+    if (active) tabs_->SetSelection(tabs_->GetPageIndex(active));
+    UpdateStatus();
+    if (!complete) {
+        wxMessageBox("Some unsaved text from last time could not be read back. A copy of what "
+                     "was stored is in the SimpleText settings folder.",
+                     "SimpleText", wxOK | wxICON_WARNING, this);
+    }
+}
+
+void MainWindow::CheckDisk() {
+    // The question itself deactivates and reactivates the window.
+    if (askingAboutDisk_ || tabs_->GetSelection() == wxNOT_FOUND || !IsShown()) return;
+    EditorTab* tab = Current();
+    if (!tab->ChangedOnDisk()) return;
+    askingAboutDisk_ = true;
+
+    const wxString path = tab->Path();
+    if (!wxFileName::FileExists(path)) {
+        tab->KeepMine();
+        wxMessageBox(path + "\n\nThis file was moved or deleted. Save to write it again.",
+                     "SimpleText", wxOK | wxICON_WARNING, this);
+    } else {
+        wxString question = path + "\n\nAnother program changed this file.";
+        if (tab->IsModified()) question += " Reloading replaces your unsaved changes.";
+        wxMessageDialog dialog(this, question, "SimpleText", wxYES_NO | wxICON_WARNING);
+        dialog.SetYesNoLabels("&Reload", "&Keep My Version");
+        if (dialog.ShowModal() == wxID_YES) {
+            simpletext::Document doc;
+            doc.lineEnding = PlatformLineEnding();
+            std::string error;
+            if (simpletext::LoadDocument(ToPath(path), doc, error)) {
+                tab->Reload(doc);
+            } else {
+                tab->KeepMine();
+                wxMessageBox("Could not reload the file.\n\n" +
+                                 wxString(error.c_str(), wxConvLocal),
+                             "SimpleText", wxOK | wxICON_ERROR, this);
+            }
+        } else {
+            tab->KeepMine();
+        }
+    }
+    sessionChanged_ = true;
+    UpdateTab(tab);
+    UpdateStatus();
+    askingAboutDisk_ = false;
 }
