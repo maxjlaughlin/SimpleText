@@ -5,6 +5,13 @@
 #include <algorithm>
 #include <string>
 
+#include "highlight.h"
+
+namespace {
+// Highlighting and folding make very large files sluggish.
+constexpr int kMaxHighlightedBytes = 10 * 1024 * 1024;
+}  // namespace
+
 std::filesystem::path ToPath(const wxString& path) {
 #ifdef __WINDOWS__
     return std::filesystem::path(path.ToStdWstring());
@@ -24,10 +31,7 @@ simpletext::LineEnding PlatformLineEnding() {
 EditorTab::EditorTab(wxWindow* parent, int untitledNumber)
     : wxStyledTextCtrl(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE),
       untitledNumber_(untitledNumber) {
-    StyleSetFont(wxSTC_STYLE_DEFAULT, wxFont(wxFontInfo(11).Family(wxFONTFAMILY_TELETYPE)));
-    StyleClearAll();
     SetMarginType(0, wxSTC_MARGIN_NUMBER);
-    SetMarginWidth(1, 0);
     SetScrollWidth(1);
     SetScrollWidthTracking(true);
     SetTabWidth(4);
@@ -35,6 +39,39 @@ EditorTab::EditorTab(wxWindow* parent, int untitledNumber)
     simpletext::Document empty;
     empty.lineEnding = PlatformLineEnding();
     Load(empty);
+    Restyle();
+}
+
+void EditorTab::SetPath(const wxString& path) {
+    path_ = path;
+    DetectLanguage();
+}
+
+void EditorTab::ChooseLanguage(simpletext::Language language) {
+    languageChosen_ = true;
+    language_ = language;
+    Restyle();
+}
+
+void EditorTab::SetDark(bool dark) {
+    if (dark == dark_) return;
+    dark_ = dark;
+    Restyle();
+}
+
+void EditorTab::DetectLanguage() {
+    if (languageChosen_) return;
+    const auto found = simpletext::DetectLanguage(
+        wxFileName(path_).GetFullName().utf8_string(), GetLine(0).Left(200).utf8_string());
+    if (found == language_) return;
+    language_ = found;
+    Restyle();
+}
+
+void EditorTab::Restyle() {
+    const bool tooLarge = GetTextLength() > kMaxHighlightedBytes;
+    ApplyHighlighting(*this, tooLarge ? simpletext::Language::PlainText : language_, dark_);
+    UpdateLineNumberWidth();
 }
 
 void EditorTab::Load(const simpletext::Document& doc) {
@@ -47,6 +84,7 @@ void EditorTab::Load(const simpletext::Document& doc) {
     EmptyUndoBuffer();
     SetSavePoint();
     GotoPos(0);
+    DetectLanguage();
     UpdateLineNumberWidth();
 }
 
@@ -57,7 +95,7 @@ bool EditorTab::SaveTo(const wxString& newPath, std::string& error) {
     doc.encoding = encoding_;
     if (!simpletext::SaveDocument(ToPath(newPath), doc, error)) return false;
 
-    path_ = newPath;
+    SetPath(newPath);
     savedEncoding_ = encoding_;
     SetSavePoint();
     return true;

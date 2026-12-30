@@ -5,6 +5,7 @@
 #include <wx/filename.h>
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
+#include <wx/settings.h>
 #include <wx/stdpaths.h>
 
 #include <functional>
@@ -22,7 +23,11 @@ enum {
     ID_EOL_CRLF,  // the three line ending ids stay together
     ID_EOL_LF,
     ID_EOL_CR,
-    ID_ENCODING,  // followed by one id per simpletext::Encoding, in order
+    ID_THEME_SYSTEM,  // the three theme ids stay together
+    ID_THEME_LIGHT,
+    ID_THEME_DARK,
+    ID_ENCODING,                    // one id per simpletext::Encoding, in order
+    ID_LANGUAGE = ID_ENCODING + 100,  // one id per simpletext::Language, in order
 };
 
 constexpr const char* kEncodingNames[] = {
@@ -89,10 +94,12 @@ MainWindow::MainWindow() : wxFrame(nullptr, wxID_ANY, "SimpleText") {
                                              wxFileName(dir, "settings.ini").GetFullPath(), "",
                                              wxCONFIG_USE_LOCAL_FILE);
     config_->SetExpandEnvVars(false);  // "$" and "%" are legal in file names
+    theme_ = config_->ReadLong("/theme", 0);
+    if (theme_ < 0 || theme_ > 2) theme_ = 0;
 
-    CreateStatusBar(3);
-    const int widths[] = {-1, FromDIP(150), FromDIP(70)};
-    SetStatusWidths(3, widths);
+    CreateStatusBar(4);
+    const int widths[] = {-1, FromDIP(100), FromDIP(150), FromDIP(70)};
+    SetStatusWidths(4, widths);
 
     tabs_ = new wxAuiNotebook(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                               wxAUI_NB_TOP | wxAUI_NB_TAB_MOVE | wxAUI_NB_SCROLL_BUTTONS |
@@ -124,6 +131,20 @@ MainWindow::MainWindow() : wxFrame(nullptr, wxID_ANY, "SimpleText") {
     });
 
     AddTab();
+
+    Bind(wxEVT_SYS_COLOUR_CHANGED, [this](wxSysColourChangedEvent& event) {
+        event.Skip();
+        ApplyTheme();
+    });
+}
+
+bool MainWindow::Dark() const {
+    if (theme_ != 0) return theme_ == 2;
+    return wxSystemSettings::GetAppearance().AreAppsDark();
+}
+
+void MainWindow::ApplyTheme() {
+    for (size_t i = 0; i < tabs_->GetPageCount(); ++i) Tab(i)->SetDark(Dark());
 }
 
 void MainWindow::BuildMenus() {
@@ -166,6 +187,19 @@ void MainWindow::BuildMenus() {
         format->AppendRadioItem(ID_ENCODING + i, kEncodingNames[i]);
     }
 
+    auto* language = new wxMenu;
+    for (int i = 0; i < simpletext::kLanguageCount; ++i) {
+        language->AppendRadioItem(ID_LANGUAGE + i, simpletext::kLanguageNames[i]);
+    }
+    auto* theme = new wxMenu;
+    theme->AppendRadioItem(ID_THEME_SYSTEM, "&Follow System");
+    theme->AppendRadioItem(ID_THEME_LIGHT, "&Light");
+    theme->AppendRadioItem(ID_THEME_DARK, "&Dark");
+    theme->Check(ID_THEME_SYSTEM + static_cast<int>(theme_), true);
+    auto* display = new wxMenu;
+    display->AppendSubMenu(language, "&Language");
+    display->AppendSubMenu(theme, "&Theme");
+
     // RawCtrl is the Control key even on a Mac, where Cmd+Tab switches apps.
     auto* view = new wxMenu;
     view->Append(ID_NEXT_TAB, "&Next Tab\tRawCtrl+Tab");
@@ -175,6 +209,7 @@ void MainWindow::BuildMenus() {
     bar->Append(file, "&File");
     bar->Append(edit, "&Edit");
     bar->Append(format, "F&ormat");
+    bar->Append(display, "&View");
     bar->Append(view, "&Tabs");
     SetMenuBar(bar);
 
@@ -219,6 +254,21 @@ void MainWindow::BuildMenus() {
             Current()->SetEncoding(static_cast<simpletext::Encoding>(i));
             UpdateTab(Current());
             UpdateStatus();
+        });
+    }
+
+    for (int i = 0; i < simpletext::kLanguageCount; ++i) {
+        on(ID_LANGUAGE + i, [this, i] {
+            Current()->ChooseLanguage(static_cast<simpletext::Language>(i));
+            UpdateStatus();
+        });
+    }
+    for (int i = 0; i < 3; ++i) {
+        on(ID_THEME_SYSTEM + i, [this, i] {
+            theme_ = i;
+            config_->Write("/theme", theme_);
+            config_->Flush();
+            ApplyTheme();
         });
     }
 
@@ -269,6 +319,7 @@ EditorTab* MainWindow::AddTab() {
     tab->Bind(wxEVT_STC_CHANGE, [tab](wxStyledTextEvent&) { tab->UpdateLineNumberWidth(); });
     tab->Bind(wxEVT_STC_UPDATEUI, [this](wxStyledTextEvent&) { UpdateStatus(); });
 
+    tab->SetDark(Dark());
     tabs_->AddPage(tab, tab->DisplayName(), true);
     tab->SetFocus();
     UpdateTitle();
@@ -480,12 +531,15 @@ void MainWindow::UpdateStatus() {
                                    tab->GetColumn(pos) + 1),
                   0);
     const int encoding = static_cast<int>(tab->Encoding());
-    SetStatusText(kEncodingNames[encoding], 1);
+    const int language = static_cast<int>(tab->Language());
+    SetStatusText(simpletext::kLanguageNames[language], 1);
+    SetStatusText(kEncodingNames[encoding], 2);
     const int eol = tab->GetEOLMode();
-    SetStatusText(eol == wxSTC_EOL_CRLF ? "CRLF" : eol == wxSTC_EOL_CR ? "CR" : "LF", 2);
+    SetStatusText(eol == wxSTC_EOL_CRLF ? "CRLF" : eol == wxSTC_EOL_CR ? "CR" : "LF", 3);
 
     wxMenuBar* bar = GetMenuBar();
     bar->Check(ID_ENCODING + encoding, true);
+    bar->Check(ID_LANGUAGE + language, true);
     bar->Check(eol == wxSTC_EOL_CRLF ? ID_EOL_CRLF : eol == wxSTC_EOL_CR ? ID_EOL_CR : ID_EOL_LF,
                true);
 }

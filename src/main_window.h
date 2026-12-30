@@ -49,10 +49,14 @@ private:
     void UpdateTitle();
     void UpdateStatus();
 
+    bool Dark() const;  // whether the editor should use the dark theme
+    void ApplyTheme();
+
     void OnClose(wxCloseEvent& event);
 
     wxAuiNotebook* tabs_ = nullptr;
     std::unique_ptr<wxFileConfig> config_;
     wxFileHistory recent_;
     std::vector<ClosedTab> closed_;
+    long theme_ = 0;  // 0 follows the system, 1 light, 2 dark
 };

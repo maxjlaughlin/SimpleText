@@ -2,7 +2,7 @@
 
 A small, native text and code editor for macOS and Windows. See [PLAN.md](PLAN.md) for where it is headed.
 
-**Status:** milestone 2. Tabs, recent files, opening by drag and drop or from the command line, and UTF-8, UTF-16 and Windows-1252 text with any line ending. No syntax coloring or find yet.
+**Status:** milestone 3. Syntax coloring and folding for common languages, light and dark themes, tabs, recent files, opening by drag and drop or from the command line, and UTF-8, UTF-16 and Windows-1252 text with any line ending. No find and replace yet.
 
 ## Build
 

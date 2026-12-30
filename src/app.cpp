@@ -6,6 +6,9 @@ class SimpleTextApp : public wxApp {
 public:
     bool OnInit() override {
         SetAppName("SimpleText");
+#ifdef __WXMSW__
+        MSWEnableDarkMode();  // menus and dialogs follow the system setting
+#endif
         window_ = new MainWindow();
         window_->Show();
         for (int i = 1; i < argc; ++i) window_->OpenArgument(argv[i]);
