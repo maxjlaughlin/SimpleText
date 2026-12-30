@@ -15,7 +15,7 @@ Planning stage. No code. The user asked for a plan and feature suggestions, and 
 ## Key Decisions & Gotchas
 - Proposed, not yet approved: C++17, wxWidgets 3.4 (Scintilla/Lexilla), CMake, GitHub Actions.
 - wxWidgets 3.4.0 was released 2026-12-12; its changelog lists Scintilla 5.0 / Lexilla 5.3 as of 3.3.0.
-- JSON formatting must keep key order and number text; check the chosen library can (parsing into numbers may not).
+- JSON formatting must keep key order and number text; use RapidJSON's parse-numbers-as-strings mode. Expat checks XML because pugixml is lenient.
 - Size and speed numbers in the plan are unmeasured targets.
 - Existing alternatives: Notepad Next (Qt, cross-platform) and Nextpad++ (community Mac port of Notepad++).
 
