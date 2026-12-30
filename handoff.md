@@ -8,7 +8,7 @@ Milestones 1 and 2 (of 7) are on branch `claude/bold-maxwell-wqza2x`: tabs, rece
 - 2026-12-30: milestone 2 built; checked on Linux (tests plus GUI run).
 
 ## Next Up / In Progress
-- User to try milestone 2 on Windows. Not testable here: drag and drop. Mac entirely untested (Finder open, Info.plist).
+- Windows: user reports drag and drop fails for all files (Open works). Code path reads correct against wx source; suspect an elevated (admin) PowerShell launch. Awaiting test from Explorer. Mac entirely untested (Finder open, Info.plist).
 - Mac/Windows CI never verified: first run sat queued with no runner (cause unknown).
 - Offered, not yet accepted: Consolas as the Windows editor font.
 - Gap: on Windows, each double-clicked file starts a new window (no single instance yet).
