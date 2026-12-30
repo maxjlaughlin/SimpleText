@@ -37,9 +37,26 @@ jobs:
           ditto -c -k --keepParent build/bin/SimpleText.app SimpleText-macOS.zip
       - name: Package (Windows)
         if: runner.os == 'Windows'
-        run: Compress-Archive -Path build/bin/Release/SimpleText.exe -DestinationPath SimpleText-Windows.zip
+        run: cpack --config build/CPackConfig.cmake -C Release -B .
       - uses: actions/upload-artifact@v4
         with:
           name: SimpleText-${{ matrix.name }}
           path: SimpleText-${{ matrix.name }}.zip
           if-no-files-found: error
+
+  # Pushing a tag such as v1.0.0 prepares a draft release. Nobody else sees it
+  # until it is published by hand.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes SimpleText-*.zip

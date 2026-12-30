@@ -1,2 +1,4 @@
 // Standard wxWidgets resources. The DPI manifest is added in CMakeLists.txt.
+// Explorer shows the first icon by name, so this must sort before the wx ones.
+appicon ICON "../packaging/icon.ico"
 #include "wx/msw/wx.rc"

@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.24)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS to support")
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-project(SimpleText VERSION 0.6.0 LANGUAGES C CXX)
+project(SimpleText VERSION 0.7.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -59,8 +59,10 @@ if(SIMPLETEXT_BUILD_APP)
     if(WIN32)
         # The manifest declares per-monitor DPI awareness. Without it Windows
         # stretches the window on scaled displays and the text looks blurry.
+        configure_file(packaging/version.rc.in version.rc @ONLY)
         target_sources(SimpleText PRIVATE
             src/app.rc
+            "${CMAKE_BINARY_DIR}/version.rc"
             "${wxwidgets_SOURCE_DIR}/include/wx/msw/wx_dpi_aware_pmv2.manifest")
     endif()
 
@@ -72,6 +74,24 @@ if(SIMPLETEXT_BUILD_APP)
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
     )
+
+    include(packaging/notices.cmake)
+    set(notices "${CMAKE_BINARY_DIR}/THIRD_PARTY_NOTICES.txt")
+    simpletext_write_notices("${wxwidgets_SOURCE_DIR}" "${notices}")
+
+    if(APPLE)
+        set(resources packaging/SimpleText.icns "${notices}")
+        target_sources(SimpleText PRIVATE ${resources})
+        set_source_files_properties(${resources} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+        set_target_properties(SimpleText PROPERTIES MACOSX_BUNDLE_ICON_FILE SimpleText.icns)
+    elseif(WIN32)
+        # "cpack" makes the portable zip. macOS is zipped after signing instead.
+        install(TARGETS SimpleText RUNTIME DESTINATION .)
+        install(FILES "${notices}" README.md DESTINATION .)
+        set(CPACK_GENERATOR ZIP)
+        set(CPACK_PACKAGE_FILE_NAME SimpleText-Windows)
+        include(CPack)
+    endif()
 endif()
 
 if(BUILD_TESTING)

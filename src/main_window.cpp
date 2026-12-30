@@ -3,6 +3,7 @@
 #include <wx/dnd.h>
 #include <wx/filedlg.h>
 #include <wx/filename.h>
+#include <wx/iconbndl.h>
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
 #include <wx/sizer.h>
@@ -125,6 +126,9 @@ wxString Absolute(const wxString& path) {
 
 MainWindow::MainWindow() : wxFrame(nullptr, wxID_ANY, "SimpleText") {
     SetClientSize(FromDIP(wxSize(900, 650)));
+#ifdef __WINDOWS__
+    SetIcons(wxIconBundle("appicon", static_cast<WXHINSTANCE>(nullptr)));
+#endif
 
     // Settings live in one plain text file in the user's data folder.
     const wxString dir = wxStandardPaths::Get().GetUserDataDir();

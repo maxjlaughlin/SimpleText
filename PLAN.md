@@ -1,7 +1,7 @@
 # SimpleText: design plan
 
 A small, fast, native text and code editor for macOS and Windows, in the spirit of Notepad++.
-Status: **milestones 1 to 6 built.** Features below describe the goal for version 1.
+Status: **milestones 1 to 7 built; no release yet.** Features below describe the goal for version 1.
 
 ## Goals
 
