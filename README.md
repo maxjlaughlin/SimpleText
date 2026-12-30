@@ -2,7 +2,7 @@
 
 A small, native text and code editor for macOS and Windows. See [PLAN.md](PLAN.md) for where it is headed.
 
-**Status:** milestone 5. Reopens your tabs, including unsaved ones, notices when another program changes an open file, and has a Settings window. Find and replace with regular expressions, line tools, multiple cursors, a command palette (Ctrl/Cmd+Shift+P), syntax coloring and folding for common languages, light and dark themes, tabs, recent files, opening by drag and drop or from the command line, and UTF-8, UTF-16 and Windows-1252 text with any line ending. No find in files or JSON and XML tools yet.
+**Status:** milestone 6. Find in files and JSON and XML format, minify and validate, from the Tools menu. Reopens your tabs, including unsaved ones, notices when another program changes an open file, and has a Settings window. Find and replace with regular expressions, line tools, multiple cursors, a command palette (Ctrl/Cmd+Shift+P), syntax coloring and folding for common languages, light and dark themes, tabs, recent files, opening by drag and drop or from the command line, and UTF-8, UTF-16 and Windows-1252 text with any line ending. No icons or packaged release yet.
 
 ## Build
 
@@ -33,6 +33,11 @@ The app is at `build/bin/SimpleText.app` on Mac and `build\bin\Release\SimpleTex
 Quitting does not ask you to save: tabs and unsaved text come back at the next start, and are also copied aside every few seconds in case of a crash. Closing a single tab still asks. Turn this off in Settings (Ctrl/Cmd+,). If a second copy of SimpleText is running, only the first remembers its tabs, and the second asks before closing.
 
 Settings and stored tabs are kept in `%APPDATA%\SimpleText` on Windows and in your user data folder on Mac.
+
+## Tools
+
+- **Find in files** (Ctrl/Cmd+Shift+F) searches saved files. It skips binary files, files over 32 MB and folders starting with a dot, and stops after 5,000 matching lines. Double-click a result to open it.
+- **JSON and XML** format, minify and validate the selection, or the whole file. Only whitespace changes. XML elements that hold text are left exactly as they are.
 
 ## Open files from a terminal
 

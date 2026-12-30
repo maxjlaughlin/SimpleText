@@ -13,6 +13,7 @@
 
 #include "editor_tab.h"
 #include "find_bar.h"
+#include "search_panel.h"
 
 class MainWindow : public wxFrame {
 public:
@@ -32,6 +33,13 @@ private:
     };
 
     void BuildMenus();
+    void BuildTools(wxMenu* tools);
+    void ShowSearch(bool show);
+    void OpenMatch(const simpletext::Match& match);
+    enum class Markup { Json, Xml };
+    enum class Tool { Format, Minify, Validate };
+    // Works on the selection, or the whole file if nothing is selected.
+    void RunTool(Markup markup, Tool tool);
     void BuildEditCommands(wxMenu* edit, wxMenu* search);
     // The text field with the keyboard, if the editor does not have it.
     wxTextEntry* FocusedField() const;
@@ -77,6 +85,7 @@ private:
 
     wxAuiNotebook* tabs_ = nullptr;
     FindBar* find_ = nullptr;
+    SearchPanel* search_ = nullptr;
     std::unique_ptr<wxFileConfig> config_;
     wxFileHistory recent_;
     Settings settings_;

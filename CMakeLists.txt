@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.24)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS to support")
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-project(SimpleText VERSION 0.5.0 LANGUAGES C CXX)
+project(SimpleText VERSION 0.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,8 +15,11 @@ option(SIMPLETEXT_BUILD_APP "Build the editor (downloads wxWidgets)" ON)
 include(CTest)
 
 add_library(simpletext_core STATIC src/file_argument.cpp src/file_io.cpp src/language.cpp
-    src/line_tools.cpp src/session.cpp)
+    src/line_tools.cpp src/session.cpp
+    src/find_in_files.cpp src/json_tools.cpp src/xml_format.cpp)
 target_include_directories(simpletext_core PUBLIC src)
+find_package(Threads REQUIRED)
+target_link_libraries(simpletext_core PUBLIC Threads::Threads)
 
 if(SIMPLETEXT_BUILD_APP)
     # Static libraries only, without the parts of wxWidgets the editor never uses.
@@ -39,8 +42,19 @@ if(SIMPLETEXT_BUILD_APP)
 
     add_executable(SimpleText WIN32 MACOSX_BUNDLE src/app.cpp src/command_palette.cpp
         src/editor_tab.cpp src/find_bar.cpp src/highlight.cpp src/main_window.cpp
-        src/settings.cpp)
+        src/search_panel.cpp src/settings.cpp src/xml_check.cpp)
     target_link_libraries(SimpleText PRIVATE simpletext_core wx::stc wx::aui wx::core wx::base)
+
+    # Expat checks XML. Use the copy wxWidgets built, or the system's if it uses that.
+    if(TARGET wxexpat)
+        target_link_libraries(SimpleText PRIVATE wxexpat)
+        target_include_directories(SimpleText SYSTEM PRIVATE
+            "${wxwidgets_SOURCE_DIR}/src/expat/expat/lib")
+        target_compile_definitions(SimpleText PRIVATE XML_STATIC)
+    else()
+        find_package(EXPAT REQUIRED)
+        target_link_libraries(SimpleText PRIVATE EXPAT::EXPAT)
+    endif()
 
     if(WIN32)
         # The manifest declares per-monitor DPI awareness. Without it Windows
@@ -76,4 +90,8 @@ if(BUILD_TESTING)
     add_executable(session_test tests/session_test.cpp)
     target_link_libraries(session_test PRIVATE simpletext_core)
     add_test(NAME session COMMAND session_test)
+
+    add_executable(tools_test tests/tools_test.cpp)
+    target_link_libraries(tools_test PRIVATE simpletext_core)
+    add_test(NAME tools COMMAND tools_test)
 endif()

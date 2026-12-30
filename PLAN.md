@@ -1,7 +1,7 @@
 # SimpleText: design plan
 
 A small, fast, native text and code editor for macOS and Windows, in the spirit of Notepad++.
-Status: **milestones 1 to 5 built.** Features below describe the goal for version 1.
+Status: **milestones 1 to 6 built.** Features below describe the goal for version 1.
 
 ## Goals
 
@@ -16,7 +16,7 @@ Status: **milestones 1 to 5 built.** Features below describe the goal for versio
 | Language | C++17 | Compiles to a small native program |
 | Window, menus, dialogs | wxWidgets 3.4 | Native controls on both systems, dark mode on Windows |
 | Editing component | wxStyledTextCtrl (Scintilla + Lexilla, included in wxWidgets) | Scintilla is the engine Notepad++ uses |
-| JSON and XML | RapidJSON; Expat (checking) and pugixml (formatting) | Small, permissively licensed; RapidJSON can keep numbers as written text |
+| JSON and XML | Own formatters; Expat (bundled with wxWidgets) checks XML | Only whitespace changes, and nothing extra to download |
 | Build | CMake, which downloads a pinned wxWidgets | No manual library install |
 | Automated builds | GitHub Actions | Ready-made Mac and Windows downloads |
 | Settings | One plain-text file | Easy to read, copy and back up |

@@ -14,6 +14,9 @@
 #include <string>
 
 #include "command_palette.h"
+#include "json_tools.h"
+#include "xml_check.h"
+#include "xml_format.h"
 #include "file_argument.h"
 
 namespace {
@@ -54,6 +57,13 @@ enum {
     ID_ZOOM_IN,
     ID_ZOOM_OUT,
     ID_ZOOM_RESET,
+    ID_FIND_IN_FILES,
+    ID_JSON_FORMAT,  // each group: format, minify, validate
+    ID_JSON_MINIFY,
+    ID_JSON_VALIDATE,
+    ID_XML_FORMAT,
+    ID_XML_MINIFY,
+    ID_XML_VALIDATE,
     ID_ENCODING,                    // one id per simpletext::Encoding, in order
     ID_LANGUAGE = ID_ENCODING + 100,  // one id per simpletext::Language, in order
 };
@@ -145,6 +155,10 @@ MainWindow::MainWindow() : wxFrame(nullptr, wxID_ANY, "SimpleText") {
     auto* layout = new wxBoxSizer(wxVERTICAL);
     layout->Add(tabs_, wxSizerFlags(1).Expand());
     layout->Add(find_, wxSizerFlags().Expand());
+    search_ = new SearchPanel(this, [this](const simpletext::Match& match) { OpenMatch(match); },
+                             [this] { ShowSearch(false); });
+    search_->Hide();
+    layout->Add(search_, wxSizerFlags().Expand());
     SetSizer(layout);
     BuildMenus();
 
@@ -277,6 +291,9 @@ void MainWindow::BuildMenus() {
     bar->Append(format, "F&ormat");
     bar->Append(display, "&View");
     bar->Append(view, "&Tabs");
+    auto* tools = new wxMenu;
+    BuildTools(tools);
+    bar->Insert(bar->GetMenuCount() - 1, tools, "To&ols");
     SetMenuBar(bar);
 
     recent_.UseMenu(recent);
@@ -927,4 +944,123 @@ void MainWindow::CheckDisk() {
     UpdateTab(tab);
     UpdateStatus();
     askingAboutDisk_ = false;
+}
+
+void MainWindow::BuildTools(wxMenu* tools) {
+    tools->Append(ID_FIND_IN_FILES, "Find in &Files...\tCtrl+Shift+F");
+    tools->AppendSeparator();
+    const auto group = [tools](int first, const char* name) {
+        auto* menu = new wxMenu;
+        menu->Append(first, "&Format");
+        menu->Append(first + 1, "&Minify");
+        menu->Append(first + 2, "&Validate");
+        tools->AppendSubMenu(menu, name);
+    };
+    group(ID_JSON_FORMAT, "&JSON");
+    group(ID_XML_FORMAT, "&XML");
+
+    Bind(wxEVT_MENU, [this](wxCommandEvent&) { ShowSearch(true); }, ID_FIND_IN_FILES);
+    for (int i = 0; i < 6; ++i) {
+        Bind(wxEVT_MENU, [this, i](wxCommandEvent&) {
+            if (!FocusedField()) RunTool(static_cast<Markup>(i / 3), static_cast<Tool>(i % 3));
+        }, ID_JSON_FORMAT + i);
+    }
+}
+
+void MainWindow::ShowSearch(bool show) {
+    if (show) {
+        const wxString selected = Current()->GetSelectedText();
+        const bool oneLine = selected.find_first_of("\r\n") == wxString::npos;
+        const wxString folder = Current()->Path().empty()
+                                    ? wxGetCwd()
+                                    : wxFileName(Current()->Path()).GetPath();
+        search_->Show();
+        Layout();
+        search_->Open(oneLine ? selected : wxString(), folder);
+    } else {
+        search_->Hide();
+        Layout();
+        Current()->SetFocus();
+    }
+}
+
+void MainWindow::OpenMatch(const simpletext::Match& match) {
+#ifdef __WINDOWS__
+    const wxString path(match.file.wstring());
+#else
+    const wxString path = wxString::FromUTF8(match.file.string());
+#endif
+    EditorTab* tab = OpenFile(path);
+    if (!tab) return;
+    // The file may have changed, or have unsaved edits, since it was searched.
+    const int line = std::min(match.line, tab->GetLineCount()) - 1;
+    const int begin = tab->PositionFromLine(line);
+    const int end = tab->GetLineEndPosition(line);
+    const int from = std::min(end, begin + static_cast<int>(match.start));
+    const int to = std::min(end, from + static_cast<int>(match.length));
+    tab->EnsureVisibleEnforcePolicy(line);
+    tab->SetSelection(from, to);
+    tab->EnsureCaretVisible();
+    tab->SetFocus();
+}
+
+void MainWindow::RunTool(Markup markup, Tool tool) {
+    EditorTab* tab = Current();
+    int start = tab->GetSelectionStart();
+    int end = tab->GetSelectionEnd();
+    if (start == end) {
+        start = 0;
+        end = tab->GetTextLength();
+    }
+    const wxCharBuffer raw = tab->GetTextRangeRaw(start, end);
+    const std::string text(raw.data(), static_cast<size_t>(end - start));
+    const bool json = markup == Markup::Json;
+    const wxString name = json ? "JSON" : "XML";
+
+    const std::string indent =
+        tool == Tool::Minify ? ""
+        : tab->GetUseTabs()  ? "\t"
+                             : std::string(static_cast<size_t>(tab->GetTabWidth()), ' ');
+    const int mode = tab->GetEOLMode();
+    const std::string eol = mode == wxSTC_EOL_CRLF ? "\r\n" : mode == wxSTC_EOL_CR ? "\r" : "\n";
+
+    simpletext::TextError error;
+    const bool valid =
+        json ? simpletext::ValidateJson(text, error) : ValidateXml(text, error);
+    if (!valid) {
+        const int at = start + static_cast<int>(error.offset);
+        tab->EnsureVisibleEnforcePolicy(tab->LineFromPosition(at));
+        tab->GotoPos(at);
+        wxMessageBox(wxString::Format("Line %d, column %d:\n", tab->LineFromPosition(at) + 1,
+                                      tab->GetColumn(at) + 1) +
+                         wxString::FromUTF8(error.message),
+                     "Not valid " + name, wxOK | wxICON_WARNING, this);
+        tab->SetFocus();
+        return;
+    }
+    if (tool == Tool::Validate) {
+        wxMessageBox("This is valid " + name + ".", "SimpleText", wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+
+    std::string result;
+    if (json) {
+        simpletext::FormatJson(text, indent, eol, result, error);
+        // Formatting a whole file keeps its final line ending.
+        if (!text.empty() && (text.back() == '\n' || text.back() == '\r')) result += eol;
+    } else if (!simpletext::FormatXml(text, indent, eol, result)) {
+        wxMessageBox("This XML is nested too deeply to format.", "SimpleText",
+                     wxOK | wxICON_WARNING, this);
+        return;
+    }
+    if (result == text) return;
+    const bool selected = tab->GetSelectionStart() != tab->GetSelectionEnd();
+    tab->SetTargetStart(start);
+    tab->SetTargetEnd(end);
+    tab->ReplaceTargetRaw(result.data(), static_cast<int>(result.size()));
+    if (selected) {
+        tab->SetSelection(start, start + static_cast<int>(result.size()));
+    } else {
+        tab->GotoPos(0);
+    }
 }
