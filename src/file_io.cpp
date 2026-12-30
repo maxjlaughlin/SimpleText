@@ -8,6 +8,7 @@
 #include <system_error>
 
 #ifdef _WIN32
+#define NOMINMAX  // windows.h would otherwise break std::min and std::max
 #include <windows.h>
 #else
 #include <fcntl.h>
