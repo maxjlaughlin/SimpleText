@@ -1,37 +1,80 @@
 #include "main_window.h"
 
+#include <wx/dnd.h>
 #include <wx/filedlg.h>
 #include <wx/filename.h>
 #include <wx/menu.h>
 #include <wx/msgdlg.h>
+#include <wx/stdpaths.h>
 
-#include <algorithm>
+#include <functional>
 #include <string>
+
+#include "file_argument.h"
 
 namespace {
 
-simpletext::LineEnding PlatformLineEnding() {
-#ifdef __WINDOWS__
-    return simpletext::LineEnding::CRLF;
-#else
-    return simpletext::LineEnding::LF;
-#endif
-}
+enum {
+    ID_REOPEN = wxID_HIGHEST + 1,
+    ID_NEXT_TAB,
+    ID_PREVIOUS_TAB,
+    ID_CLEAR_RECENT,
+    ID_EOL_CRLF,  // the three line ending ids stay together
+    ID_EOL_LF,
+    ID_EOL_CR,
+    ID_ENCODING,  // followed by one id per simpletext::Encoding, in order
+};
 
-int ToStc(simpletext::LineEnding ending) {
-    switch (ending) {
-        case simpletext::LineEnding::CRLF: return wxSTC_EOL_CRLF;
-        case simpletext::LineEnding::CR: return wxSTC_EOL_CR;
-        default: return wxSTC_EOL_LF;
+constexpr const char* kEncodingNames[] = {
+    "UTF-8",    "UTF-8 with BOM", "UTF-16 LE with BOM", "UTF-16 BE with BOM",
+    "UTF-16 LE", "UTF-16 BE",     "Windows-1252"};
+constexpr int kEncodingCount = static_cast<int>(sizeof(kEncodingNames) / sizeof(*kEncodingNames));
+
+constexpr size_t kMaxClosedTabs = 20;
+
+// Opens dropped files, and keeps the editor's own dragging of text working.
+class DropTarget : public wxDropTarget {
+public:
+    DropTarget(wxStyledTextCtrl* editor, std::function<void(const wxArrayString&)> open)
+        : editor_(editor), open_(std::move(open)) {
+        data_ = new wxDataObjectComposite;
+        files_ = new wxFileDataObject;
+        text_ = new wxTextDataObject;
+        data_->Add(files_, true);
+        data_->Add(text_);
+        SetDataObject(data_);
     }
-}
 
-std::filesystem::path ToPath(const wxString& path) {
-#ifdef __WINDOWS__
-    return std::filesystem::path(path.ToStdWstring());
-#else
-    return std::filesystem::path(std::string(path.fn_str()));
-#endif
+    wxDragResult OnEnter(wxCoord x, wxCoord y, wxDragResult def) override {
+        return editor_->DoDragEnter(x, y, def);
+    }
+    wxDragResult OnDragOver(wxCoord x, wxCoord y, wxDragResult def) override {
+        return editor_->DoDragOver(x, y, def);
+    }
+    void OnLeave() override { editor_->DoDragLeave(); }
+
+    wxDragResult OnData(wxCoord x, wxCoord y, wxDragResult def) override {
+        if (!GetData()) return wxDragNone;
+        if (data_->GetReceivedFormat() == wxDataFormat(wxDF_FILENAME)) {
+            editor_->DoDragLeave();
+            open_(files_->GetFilenames());
+            return wxDragCopy;
+        }
+        return editor_->DoDropText(x, y, text_->GetText()) ? def : wxDragNone;
+    }
+
+private:
+    wxStyledTextCtrl* editor_;
+    std::function<void(const wxArrayString&)> open_;
+    wxDataObjectComposite* data_;
+    wxFileDataObject* files_;
+    wxTextDataObject* text_;
+};
+
+wxString Absolute(const wxString& path) {
+    wxFileName name(path);
+    name.MakeAbsolute();
+    return name.GetFullPath();
 }
 
 }  // namespace
@@ -39,36 +82,64 @@ std::filesystem::path ToPath(const wxString& path) {
 MainWindow::MainWindow() : wxFrame(nullptr, wxID_ANY, "SimpleText") {
     SetClientSize(FromDIP(wxSize(900, 650)));
 
-    editor_ = new wxStyledTextCtrl(this, wxID_ANY);
-    editor_->StyleSetFont(wxSTC_STYLE_DEFAULT, wxFont(wxFontInfo(11).Family(wxFONTFAMILY_TELETYPE)));
-    editor_->StyleClearAll();
-    editor_->SetMarginType(0, wxSTC_MARGIN_NUMBER);
-    editor_->SetMarginWidth(1, 0);
-    editor_->SetScrollWidth(1);
-    editor_->SetScrollWidthTracking(true);
-    editor_->SetTabWidth(4);
+    // Settings live in one plain text file in the user's data folder.
+    const wxString dir = wxStandardPaths::Get().GetUserDataDir();
+    if (!wxFileName::DirExists(dir)) wxFileName::Mkdir(dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL);
+    config_ = std::make_unique<wxFileConfig>("SimpleText", "",
+                                             wxFileName(dir, "settings.ini").GetFullPath(), "",
+                                             wxCONFIG_USE_LOCAL_FILE);
+    config_->SetExpandEnvVars(false);  // "$" and "%" are legal in file names
 
-    BuildMenus();
     CreateStatusBar(3);
-    const int widths[] = {-1, FromDIP(120), FromDIP(100)};
+    const int widths[] = {-1, FromDIP(150), FromDIP(70)};
     SetStatusWidths(3, widths);
 
-    editor_->Bind(wxEVT_STC_SAVEPOINTREACHED, [this](wxStyledTextEvent&) { UpdateTitle(); });
-    editor_->Bind(wxEVT_STC_SAVEPOINTLEFT, [this](wxStyledTextEvent&) { UpdateTitle(); });
-    editor_->Bind(wxEVT_STC_UPDATEUI, [this](wxStyledTextEvent&) { UpdateStatus(); });
-    editor_->Bind(wxEVT_STC_CHANGE, [this](wxStyledTextEvent&) { UpdateLineNumberWidth(); });
-    Bind(wxEVT_CLOSE_WINDOW, &MainWindow::OnClose, this);
+    tabs_ = new wxAuiNotebook(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                              wxAUI_NB_TOP | wxAUI_NB_TAB_MOVE | wxAUI_NB_SCROLL_BUTTONS |
+                                  wxAUI_NB_CLOSE_ON_ALL_TABS | wxAUI_NB_MIDDLE_CLICK_CLOSE);
+    BuildMenus();
 
-    NewDocument();
+    tabs_->Bind(wxEVT_AUINOTEBOOK_PAGE_CHANGED, [this](wxAuiNotebookEvent& event) {
+        event.Skip();
+        UpdateTitle();
+        UpdateStatus();
+    });
+    tabs_->Bind(wxEVT_AUINOTEBOOK_PAGE_CLOSE, [this](wxAuiNotebookEvent& event) {
+        // Close it ourselves, after the notebook has finished with the click.
+        const int index = event.GetSelection();
+        event.Veto();
+        if (index == wxNOT_FOUND) return;
+        EditorTab* tab = Tab(index);
+        CallAfter([this, tab] { CloseTab(tab); });
+    });
+    Bind(wxEVT_CLOSE_WINDOW, &MainWindow::OnClose, this);
+    // Menu shortcuts using Tab are unreliable (GTK moves the focus instead), so
+    // catch the key before the focused control sees it.
+    Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& event) {
+        if (event.GetKeyCode() == WXK_TAB && event.RawControlDown() && !event.AltDown()) {
+            SwitchTab(!event.ShiftDown());
+        } else {
+            event.Skip();
+        }
+    });
+
+    AddTab();
 }
 
 void MainWindow::BuildMenus() {
+    auto* recent = new wxMenu;
+    recent->Append(ID_CLEAR_RECENT, "&Clear Recent Files");
+
     auto* file = new wxMenu;
     file->Append(wxID_NEW, "&New\tCtrl+N");
     file->Append(wxID_OPEN, "&Open...\tCtrl+O");
+    file->AppendSubMenu(recent, "Open &Recent");
     file->AppendSeparator();
     file->Append(wxID_SAVE, "&Save\tCtrl+S");
     file->Append(wxID_SAVEAS, "Save &As...\tCtrl+Shift+S");
+    file->AppendSeparator();
+    file->Append(wxID_CLOSE, "&Close Tab\tCtrl+W");
+    file->Append(ID_REOPEN, "Reopen Closed &Tab\tCtrl+Shift+T");
     file->AppendSeparator();
     file->Append(wxID_EXIT, "E&xit\tCtrl+Q");
 
@@ -86,144 +157,347 @@ void MainWindow::BuildMenus() {
     edit->AppendSeparator();
     edit->Append(wxID_SELECTALL, "Select &All\tCtrl+A");
 
+    auto* format = new wxMenu;
+    format->AppendRadioItem(ID_EOL_CRLF, "Windows line endings (CRLF)");
+    format->AppendRadioItem(ID_EOL_LF, "Unix and Mac line endings (LF)");
+    format->AppendRadioItem(ID_EOL_CR, "Classic Mac line endings (CR)");
+    format->AppendSeparator();
+    for (int i = 0; i < kEncodingCount; ++i) {
+        format->AppendRadioItem(ID_ENCODING + i, kEncodingNames[i]);
+    }
+
+    // RawCtrl is the Control key even on a Mac, where Cmd+Tab switches apps.
+    auto* view = new wxMenu;
+    view->Append(ID_NEXT_TAB, "&Next Tab\tRawCtrl+Tab");
+    view->Append(ID_PREVIOUS_TAB, "&Previous Tab\tRawCtrl+Shift+Tab");
+
     auto* bar = new wxMenuBar;
     bar->Append(file, "&File");
     bar->Append(edit, "&Edit");
+    bar->Append(format, "F&ormat");
+    bar->Append(view, "&Tabs");
     SetMenuBar(bar);
+
+    recent_.UseMenu(recent);
+    recent_.Load(*config_);
 
     const auto on = [this](int id, auto action) {
         Bind(wxEVT_MENU, [action](wxCommandEvent&) { action(); }, id);
     };
-    on(wxID_NEW, [this] { if (ConfirmDiscard()) NewDocument(); });
-    on(wxID_OPEN, [this] {
-        if (!ConfirmDiscard()) return;
-        wxFileDialog dialog(this, "Open", "", "", wxFileSelectorDefaultWildcardStr,
-                            wxFD_OPEN | wxFD_FILE_MUST_EXIST);
-        if (dialog.ShowModal() == wxID_OK) OpenFile(dialog.GetPath());
-    });
-    on(wxID_SAVE, [this] { Save(); });
-    on(wxID_SAVEAS, [this] { SaveAs(); });
+    on(wxID_NEW, [this] { AddTab(); });
+    on(wxID_OPEN, [this] { ChooseFiles(); });
+    on(wxID_SAVE, [this] { Save(Current()); });
+    on(wxID_SAVEAS, [this] { SaveAs(Current()); });
+    on(wxID_CLOSE, [this] { CloseTab(Current()); });
+    on(ID_REOPEN, [this] { ReopenClosedTab(); });
     on(wxID_EXIT, [this] { Close(); });
-    on(wxID_UNDO, [this] { editor_->Undo(); });
-    on(wxID_REDO, [this] { editor_->Redo(); });
-    on(wxID_CUT, [this] { editor_->Cut(); });
-    on(wxID_COPY, [this] { editor_->Copy(); });
-    on(wxID_PASTE, [this] { editor_->Paste(); });
-    on(wxID_SELECTALL, [this] { editor_->SelectAll(); });
-}
+    on(wxID_UNDO, [this] { Current()->Undo(); });
+    on(wxID_REDO, [this] { Current()->Redo(); });
+    on(wxID_CUT, [this] { Current()->Cut(); });
+    on(wxID_COPY, [this] { Current()->Copy(); });
+    on(wxID_PASTE, [this] { Current()->Paste(); });
+    on(wxID_SELECTALL, [this] { Current()->SelectAll(); });
+    on(ID_NEXT_TAB, [this] { SwitchTab(true); });
+    on(ID_PREVIOUS_TAB, [this] { SwitchTab(false); });
+    on(ID_CLEAR_RECENT, [this] {
+        while (recent_.GetCount() > 0) recent_.RemoveFileFromHistory(0);
+        recent_.Save(*config_);
+        config_->Flush();
+    });
 
-void MainWindow::NewDocument() {
-    simpletext::Document doc;
-    doc.lineEnding = PlatformLineEnding();
-    path_.clear();
-    ShowDocument(doc);
-}
-
-void MainWindow::OpenFile(const wxString& path) {
-    wxFileName name(path);
-    name.MakeAbsolute();
-
-    simpletext::Document doc;
-    doc.lineEnding = PlatformLineEnding();
-    std::string error;
-    if (!simpletext::LoadDocument(ToPath(name.GetFullPath()), doc, error)) {
-        wxMessageBox("Could not open " + name.GetFullName() + ".\n\n" + wxString(error.c_str(), wxConvLocal),
-                     "SimpleText", wxOK | wxICON_ERROR, this);
-        return;
+    const std::pair<int, int> endings[] = {
+        {ID_EOL_CRLF, wxSTC_EOL_CRLF}, {ID_EOL_LF, wxSTC_EOL_LF}, {ID_EOL_CR, wxSTC_EOL_CR}};
+    for (const auto& [id, mode] : endings) {
+        on(id, [this, mode = mode] {
+            Current()->SetEOLMode(mode);
+            Current()->ConvertEOLs(mode);
+            UpdateStatus();
+        });
     }
-    path_ = name.GetFullPath();
-    ShowDocument(doc);
+    for (int i = 0; i < kEncodingCount; ++i) {
+        on(ID_ENCODING + i, [this, i] {
+            Current()->SetEncoding(static_cast<simpletext::Encoding>(i));
+            UpdateTab(Current());
+            UpdateStatus();
+        });
+    }
+
+    Bind(
+        wxEVT_MENU,
+        [this](wxCommandEvent& event) {
+            const size_t index = static_cast<size_t>(event.GetId() - recent_.GetBaseId());
+            if (index >= recent_.GetCount()) return;
+            const wxString path = recent_.GetHistoryFile(index);
+            if (!wxFileName::FileExists(path)) {
+                recent_.RemoveFileFromHistory(index);
+                recent_.Save(*config_);
+                config_->Flush();
+                wxMessageBox(path + "\n\nThis file no longer exists.", "SimpleText",
+                             wxOK | wxICON_INFORMATION, this);
+                return;
+            }
+            OpenFile(path);
+        },
+        recent_.GetBaseId(), recent_.GetBaseId() + recent_.GetMaxFiles() - 1);
 }
 
-void MainWindow::ShowDocument(const simpletext::Document& doc) {
-    hasBom_ = doc.hasBom;
-    editor_->ClearAll();
-    editor_->SetEOLMode(ToStc(doc.lineEnding));
-    editor_->AddTextRaw(doc.text.data(), static_cast<int>(doc.text.size()));
-    editor_->EmptyUndoBuffer();
-    editor_->SetSavePoint();
-    editor_->GotoPos(0);
-    UpdateLineNumberWidth();
+EditorTab* MainWindow::Tab(size_t index) const {
+    return static_cast<EditorTab*>(tabs_->GetPage(index));
+}
+
+EditorTab* MainWindow::Current() const {
+    return Tab(static_cast<size_t>(tabs_->GetSelection()));
+}
+
+EditorTab* MainWindow::AddTab() {
+    // Give a new Untitled tab the lowest number not already on screen.
+    int number = 1;
+    for (size_t i = 0; i < tabs_->GetPageCount(); ++i) {
+        if (Tab(i)->Path().empty() && Tab(i)->UntitledNumber() == number) {
+            ++number;
+            i = static_cast<size_t>(-1);  // start over with the next number
+        }
+    }
+    auto* tab = new EditorTab(tabs_, number);
+    tab->SetDropTarget(new DropTarget(tab, [this](const wxArrayString& paths) {
+        CallAfter([this, paths] { OpenFiles(paths); });
+    }));
+
+    const auto changed = [this, tab](wxStyledTextEvent&) { UpdateTab(tab); };
+    tab->Bind(wxEVT_STC_SAVEPOINTREACHED, changed);
+    tab->Bind(wxEVT_STC_SAVEPOINTLEFT, changed);
+    tab->Bind(wxEVT_STC_CHANGE, [tab](wxStyledTextEvent&) { tab->UpdateLineNumberWidth(); });
+    tab->Bind(wxEVT_STC_UPDATEUI, [this](wxStyledTextEvent&) { UpdateStatus(); });
+
+    tabs_->AddPage(tab, tab->DisplayName(), true);
+    tab->SetFocus();
     UpdateTitle();
     UpdateStatus();
+    return tab;
 }
 
-bool MainWindow::Save() {
-    return path_.empty() ? SaveAs() : WriteTo(path_);
+int MainWindow::FindTab(const wxString& path) const {
+    const wxFileName wanted(path);
+    for (size_t i = 0; i < tabs_->GetPageCount(); ++i) {
+        const wxString& open = Tab(i)->Path();
+        if (!open.empty() && (open == path || wanted.SameAs(wxFileName(open)))) {
+            return static_cast<int>(i);
+        }
+    }
+    return wxNOT_FOUND;
 }
 
-bool MainWindow::SaveAs() {
-    wxFileName current(path_);
-    wxFileDialog dialog(this, "Save As", current.GetPath(),
-                        path_.empty() ? wxString("untitled.txt") : current.GetFullName(),
-                        wxFileSelectorDefaultWildcardStr, wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
-    return dialog.ShowModal() == wxID_OK && WriteTo(dialog.GetPath());
-}
+EditorTab* MainWindow::OpenFile(const wxString& path) {
+    const wxString full = Absolute(path);
+    const int existing = FindTab(full);
+    if (existing != wxNOT_FOUND) {
+        tabs_->SetSelection(existing);
+        Current()->SetFocus();
+        return Current();
+    }
 
-bool MainWindow::WriteTo(const wxString& path) {
     simpletext::Document doc;
-    const wxCharBuffer text = editor_->GetTextRaw();
-    doc.text.assign(text.data(), static_cast<size_t>(editor_->GetTextLength()));
-    doc.hasBom = hasBom_;
+    doc.lineEnding = PlatformLineEnding();
+    std::string error;
+    if (!simpletext::LoadDocument(ToPath(full), doc, error)) {
+        wxMessageBox("Could not open " + wxFileName(full).GetFullName() + ".\n\n" +
+                         wxString(error.c_str(), wxConvLocal),
+                     "SimpleText", wxOK | wxICON_ERROR, this);
+        return nullptr;
+    }
+    EditorTab* tab = Current()->IsPristine() ? Current() : AddTab();
+    tab->SetPath(full);
+    tab->Load(doc);
+    UpdateTab(tab);
+    UpdateStatus();
+    Remember(full);
+    return tab;
+}
+
+void MainWindow::OpenFiles(const wxArrayString& paths) {
+    for (const wxString& path : paths) OpenFile(path);
+}
+
+void MainWindow::OpenArgument(const wxString& argument) {
+    const auto parsed = simpletext::ParseFileArgument(
+        argument.utf8_string(),
+        [](const std::string& path) { return wxFileName::Exists(wxString::FromUTF8(path)); });
+    const wxString path = Absolute(wxString::FromUTF8(parsed.path));
+
+    EditorTab* tab = nullptr;
+    if (wxFileName::Exists(path)) {
+        tab = OpenFile(path);
+    } else if (wxFileName(path).DirExists()) {
+        const int existing = FindTab(path);
+        if (existing != wxNOT_FOUND) {
+            tabs_->SetSelection(existing);
+            tab = Current();
+        } else {
+            tab = Current()->IsPristine() ? Current() : AddTab();
+            tab->SetPath(path);
+            UpdateTab(tab);
+        }
+    } else {
+        wxMessageBox(path + "\n\nThe folder does not exist.", "SimpleText", wxOK | wxICON_ERROR,
+                     this);
+    }
+    if (!tab || parsed.line == 0) return;
+
+    // Scroll once the window has its size.
+    CallAfter([this, tab, line = parsed.line, column = parsed.column] {
+        if (tabs_->GetPageIndex(tab) == wxNOT_FOUND) return;
+        const int target = std::min(line, tab->GetLineCount()) - 1;
+        tab->GotoPos(tab->FindColumn(target, column > 0 ? column - 1 : 0));
+        tab->SetFirstVisibleLine(std::max(0, tab->VisibleFromDocLine(target) - tab->LinesOnScreen() / 2));
+    });
+}
+
+void MainWindow::ChooseFiles() {
+    const wxString folder =
+        Current()->Path().empty() ? wxString() : wxFileName(Current()->Path()).GetPath();
+    wxFileDialog dialog(this, "Open", folder, "", wxFileSelectorDefaultWildcardStr,
+                        wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE);
+    if (dialog.ShowModal() != wxID_OK) return;
+    wxArrayString paths;
+    dialog.GetPaths(paths);
+    OpenFiles(paths);
+}
+
+bool MainWindow::Save(EditorTab* tab) {
+    return tab->Path().empty() ? SaveAs(tab) : WriteTo(tab, tab->Path());
+}
+
+bool MainWindow::SaveAs(EditorTab* tab) {
+    const wxFileName current(tab->Path());
+    wxFileDialog dialog(this, "Save As", current.GetPath(),
+                        tab->Path().empty() ? wxString("untitled.txt") : current.GetFullName(),
+                        wxFileSelectorDefaultWildcardStr, wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+    return dialog.ShowModal() == wxID_OK && WriteTo(tab, dialog.GetPath());
+}
+
+bool MainWindow::WriteTo(EditorTab* tab, const wxString& path) {
+    // Two tabs on one file would silently overwrite each other.
+    const int other = FindTab(path);
+    if (other != wxNOT_FOUND && Tab(other) != tab && Tab(other)->IsModified()) {
+        wxMessageBox("That file has unsaved changes in another tab.", "SimpleText",
+                     wxOK | wxICON_ERROR, this);
+        return false;
+    }
 
     std::string error;
-    if (!simpletext::SaveDocument(ToPath(path), doc, error)) {
+    if (!tab->SaveTo(path, error)) {
         wxMessageBox("Could not save " + wxFileName(path).GetFullName() + ".\n\n" +
                          wxString(error.c_str(), wxConvLocal),
                      "SimpleText", wxOK | wxICON_ERROR, this);
         return false;
     }
-    path_ = path;
-    editor_->SetSavePoint();
-    UpdateTitle();
+    if (other != wxNOT_FOUND && Tab(other) != tab) tabs_->DeletePage(other);
+    UpdateTab(tab);
+    Remember(path);
     return true;
 }
 
-bool MainWindow::ConfirmDiscard() {
-    if (!editor_->GetModify()) return true;
+bool MainWindow::ConfirmDiscard(EditorTab* tab) {
+    if (!tab->IsModified()) return true;
 
-    const wxString name = path_.empty() ? wxString("Untitled") : wxFileName(path_).GetFullName();
-    wxMessageDialog dialog(this, "Save changes to " + name + "?", "SimpleText",
+    tabs_->SetSelection(tabs_->GetPageIndex(tab));
+    wxMessageDialog dialog(this, "Save changes to " + tab->DisplayName() + "?", "SimpleText",
                            wxYES_NO | wxCANCEL | wxICON_WARNING);
     dialog.SetYesNoCancelLabels("&Save", "&Don't Save", "Cancel");
     switch (dialog.ShowModal()) {
-        case wxID_YES: return Save();
+        case wxID_YES: return Save(tab);
         case wxID_NO: return true;
         default: return false;
     }
 }
 
+void MainWindow::CloseTab(EditorTab* tab) {
+    if (tabs_->GetPageIndex(tab) == wxNOT_FOUND || !ConfirmDiscard(tab)) return;
+
+    if (!tab->Path().empty() && wxFileName::FileExists(tab->Path())) {
+        closed_.push_back({tab->Path(), tab->GetCurrentPos()});
+        if (closed_.size() > kMaxClosedTabs) closed_.erase(closed_.begin());
+    }
+    // The window always has at least one tab.
+    if (tabs_->GetPageCount() == 1) {
+        AddTab();
+    }
+    tabs_->DeletePage(tabs_->GetPageIndex(tab));
+    Current()->SetFocus();
+    UpdateTitle();
+    UpdateStatus();
+}
+
+void MainWindow::ReopenClosedTab() {
+    while (!closed_.empty()) {
+        const ClosedTab last = closed_.back();
+        closed_.pop_back();
+        if (!wxFileName::FileExists(last.path)) continue;
+        if (EditorTab* tab = OpenFile(last.path)) {
+            tab->GotoPos(std::min(last.position, tab->GetTextLength()));
+        }
+        return;
+    }
+}
+
+void MainWindow::SwitchTab(bool forward) {
+    const size_t count = tabs_->GetPageCount();
+    const size_t step = forward ? 1 : count - 1;
+    tabs_->SetSelection((static_cast<size_t>(tabs_->GetSelection()) + step) % count);
+    Current()->SetFocus();
+}
+
+void MainWindow::Remember(const wxString& path) {
+    recent_.AddFileToHistory(path);
+    recent_.Save(*config_);
+    config_->Flush();
+}
+
+void MainWindow::UpdateTab(EditorTab* tab) {
+    const int index = tabs_->GetPageIndex(tab);
+    if (index == wxNOT_FOUND) return;
+    const wxString label = (tab->IsModified() ? "*" : "") + tab->DisplayName();
+    if (tabs_->GetPageText(index) != label) tabs_->SetPageText(index, label);
+    if (index == tabs_->GetSelection()) UpdateTitle();
+}
+
 void MainWindow::UpdateTitle() {
-    const wxString name = path_.empty() ? wxString("Untitled") : wxFileName(path_).GetFullName();
-    const bool modified = editor_->GetModify();
+    if (tabs_->GetSelection() == wxNOT_FOUND) return;
+    EditorTab* tab = Current();
 #ifdef __WXOSX__
-    OSXSetModified(modified);  // the dot in the close button
-    SetTitle(name);
+    OSXSetModified(tab->IsModified());  // the dot in the close button
+    SetTitle(tab->DisplayName());
 #else
-    SetTitle((modified ? "*" : "") + name + " - SimpleText");
+    SetTitle((tab->IsModified() ? "*" : "") + tab->DisplayName() + " - SimpleText");
 #endif
 }
 
 void MainWindow::UpdateStatus() {
-    const int pos = editor_->GetCurrentPos();
-    const int line = editor_->LineFromPosition(pos);
-    const int column = editor_->GetColumn(pos);
-    SetStatusText(wxString::Format("Line %d, Column %d", line + 1, column + 1), 0);
-    SetStatusText(hasBom_ ? "UTF-8 with BOM" : "UTF-8", 1);
-    const int eol = editor_->GetEOLMode();
+    if (tabs_->GetSelection() == wxNOT_FOUND) return;
+    EditorTab* tab = Current();
+    const int pos = tab->GetCurrentPos();
+    SetStatusText(wxString::Format("Line %d, Column %d", tab->LineFromPosition(pos) + 1,
+                                   tab->GetColumn(pos) + 1),
+                  0);
+    const int encoding = static_cast<int>(tab->Encoding());
+    SetStatusText(kEncodingNames[encoding], 1);
+    const int eol = tab->GetEOLMode();
     SetStatusText(eol == wxSTC_EOL_CRLF ? "CRLF" : eol == wxSTC_EOL_CR ? "CR" : "LF", 2);
-}
 
-void MainWindow::UpdateLineNumberWidth() {
-    const int digits = std::max(3, static_cast<int>(std::to_string(editor_->GetLineCount()).size()));
-    const int width = editor_->TextWidth(wxSTC_STYLE_LINENUMBER, wxString('9', digits + 1));
-    if (width != editor_->GetMarginWidth(0)) editor_->SetMarginWidth(0, width);
+    wxMenuBar* bar = GetMenuBar();
+    bar->Check(ID_ENCODING + encoding, true);
+    bar->Check(eol == wxSTC_EOL_CRLF ? ID_EOL_CRLF : eol == wxSTC_EOL_CR ? ID_EOL_CR : ID_EOL_LF,
+               true);
 }
 
 void MainWindow::OnClose(wxCloseEvent& event) {
-    if (event.CanVeto() && !ConfirmDiscard()) {
-        event.Veto();
-        return;
+    if (event.CanVeto()) {
+        for (size_t i = 0; i < tabs_->GetPageCount(); ++i) {
+            if (!ConfirmDiscard(Tab(i))) {
+                event.Veto();
+                return;
+            }
+        }
     }
     Destroy();
 }

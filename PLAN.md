@@ -1,7 +1,7 @@
 # SimpleText: design plan
 
 A small, fast, native text and code editor for macOS and Windows, in the spirit of Notepad++.
-Status: **milestone 1 built.** Features below describe the goal for version 1.
+Status: **milestones 1 and 2 built.** Features below describe the goal for version 1.
 
 ## Goals
 
@@ -42,7 +42,7 @@ idle memory under 50 MB.
 - Session restore, including unsaved tabs, after quit or crash
 - Safe saving (write a temporary file, then swap it in)
 - Notice when another program changes an open file
-- UTF-8 and UTF-16 with or without BOM, Latin-1; LF and CRLF, detected and preserved
+- UTF-8 and UTF-16 with or without BOM, Windows-1252; LF, CRLF and CR, detected and preserved
 
 **Editing**
 - Unlimited undo and redo

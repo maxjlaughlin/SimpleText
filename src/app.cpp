@@ -8,9 +8,17 @@ public:
         SetAppName("SimpleText");
         window_ = new MainWindow();
         window_->Show();
-        if (argc > 1) window_->OpenFile(argv[1]);
+        for (int i = 1; i < argc; ++i) window_->OpenArgument(argv[i]);
         return true;
     }
+
+#ifdef __WXOSX__
+    // Finder's double-click, "Open With" and drops on the Dock icon.
+    void MacOpenFiles(const wxArrayString& files) override {
+        if (!window_) return;
+        for (const wxString& file : files) window_->OpenArgument(file);
+    }
+#endif
 
 private:
     MainWindow* window_ = nullptr;

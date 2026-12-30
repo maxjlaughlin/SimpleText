@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.24)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS to support")
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-project(SimpleText VERSION 0.1.0 LANGUAGES C CXX)
+project(SimpleText VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,7 +14,7 @@ option(SIMPLETEXT_BUILD_APP "Build the editor (downloads wxWidgets)" ON)
 
 include(CTest)
 
-add_library(simpletext_core STATIC src/file_io.cpp)
+add_library(simpletext_core STATIC src/file_argument.cpp src/file_io.cpp)
 target_include_directories(simpletext_core PUBLIC src)
 
 if(SIMPLETEXT_BUILD_APP)
@@ -36,8 +36,8 @@ if(SIMPLETEXT_BUILD_APP)
     )
     FetchContent_MakeAvailable(wxWidgets)
 
-    add_executable(SimpleText WIN32 MACOSX_BUNDLE src/app.cpp src/main_window.cpp)
-    target_link_libraries(SimpleText PRIVATE simpletext_core wx::stc wx::core wx::base)
+    add_executable(SimpleText WIN32 MACOSX_BUNDLE src/app.cpp src/editor_tab.cpp src/main_window.cpp)
+    target_link_libraries(SimpleText PRIVATE simpletext_core wx::stc wx::aui wx::core wx::base)
 
     if(WIN32)
         # The manifest declares per-monitor DPI awareness. Without it Windows
@@ -48,6 +48,7 @@ if(SIMPLETEXT_BUILD_APP)
     endif()
 
     set_target_properties(SimpleText PROPERTIES
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/packaging/Info.plist.in"
         MACOSX_BUNDLE_BUNDLE_NAME "SimpleText"
         MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.maxjlaughlin.simpletext"
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"

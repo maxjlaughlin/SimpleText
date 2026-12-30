@@ -1,34 +1,58 @@
-// The editor's single window.
+// The editor's single window: menus, tabs and status bar.
 #pragma once
 
+#include <wx/aui/auibook.h>
+#include <wx/fileconf.h>
+#include <wx/filehistory.h>
 #include <wx/frame.h>
-#include <wx/stc/stc.h>
 
-#include "file_io.h"
+#include <memory>
+#include <vector>
+
+#include "editor_tab.h"
 
 class MainWindow : public wxFrame {
 public:
     MainWindow();
 
-    // Replaces the current document with the file, reporting any failure.
-    void OpenFile(const wxString& path);
+    // Opens a command line argument: a path, optionally with :line:column.
+    // A file that does not exist yet gets an empty tab under that name.
+    void OpenArgument(const wxString& argument);
+    void OpenFiles(const wxArrayString& paths);
 
 private:
+    struct ClosedTab {
+        wxString path;
+        int position;
+    };
+
     void BuildMenus();
-    void NewDocument();
-    void ShowDocument(const simpletext::Document& doc);
-    bool Save();
-    bool SaveAs();
-    bool WriteTo(const wxString& path);
+    EditorTab* AddTab();
+    EditorTab* Tab(size_t index) const;
+    EditorTab* Current() const;
+    int FindTab(const wxString& path) const;  // index, or wxNOT_FOUND
+
+    // Shows the file, switching to its tab if it is already open.
+    EditorTab* OpenFile(const wxString& path);
+    void ChooseFiles();
+    bool Save(EditorTab* tab);
+    bool SaveAs(EditorTab* tab);
+    bool WriteTo(EditorTab* tab, const wxString& path);
     // Offers to save unsaved changes. False means the user cancelled.
-    bool ConfirmDiscard();
+    bool ConfirmDiscard(EditorTab* tab);
+    void CloseTab(EditorTab* tab);
+    void ReopenClosedTab();
+    void SwitchTab(bool forward);
+    void Remember(const wxString& path);
+
+    void UpdateTab(EditorTab* tab);  // tab label, and title if it is current
     void UpdateTitle();
     void UpdateStatus();
-    void UpdateLineNumberWidth();
 
     void OnClose(wxCloseEvent& event);
 
-    wxStyledTextCtrl* editor_ = nullptr;
-    wxString path_;  // empty until the document has a file
-    bool hasBom_ = false;
+    wxAuiNotebook* tabs_ = nullptr;
+    std::unique_ptr<wxFileConfig> config_;
+    wxFileHistory recent_;
+    std::vector<ClosedTab> closed_;
 };

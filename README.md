@@ -2,7 +2,7 @@
 
 A small, native text and code editor for macOS and Windows. See [PLAN.md](PLAN.md) for where it is headed.
 
-**Status:** milestone 1. One window, open and save UTF-8 text, undo and redo. No tabs or syntax coloring yet.
+**Status:** milestone 2. Tabs, recent files, opening by drag and drop or from the command line, and UTF-8, UTF-16 and Windows-1252 text with any line ending. No syntax coloring or find yet.
 
 ## Build
 
@@ -21,6 +21,15 @@ cmake --build build --config Release --parallel
 The first build downloads and compiles wxWidgets, so it takes several minutes.
 
 The app is at `build/bin/SimpleText.app` on Mac and `build\bin\Release\SimpleText.exe` on Windows.
+
+## Open files from a terminal
+
+Add `:line` or `:line:column` to jump to a place.
+
+```
+build/bin/SimpleText.app/Contents/MacOS/SimpleText notes.txt main.py:42
+build\bin\Release\SimpleText.exe notes.txt main.py:42
+```
 
 ## Test
 

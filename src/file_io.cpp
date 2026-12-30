@@ -1,5 +1,6 @@
 #include "file_io.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -19,7 +20,67 @@ namespace fs = std::filesystem;
 namespace simpletext {
 namespace {
 
-const char* const kBom = "\xEF\xBB\xBF";
+const char* const kUtf8Bom = "\xEF\xBB\xBF";
+
+// What bytes 0x80-0x9F mean in Windows-1252. The five unassigned bytes map to
+// themselves, so every byte survives a load and save.
+constexpr char32_t kWindows1252[32] = {
+    0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+    0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
+    0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+    0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178};
+
+void AppendUtf8(std::string& out, char32_t c) {
+    if (c < 0x80) {
+        out += static_cast<char>(c);
+    } else if (c < 0x800) {
+        out += static_cast<char>(0xC0 | (c >> 6));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    } else if (c < 0x10000) {
+        out += static_cast<char>(0xE0 | (c >> 12));
+        out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    } else {
+        out += static_cast<char>(0xF0 | (c >> 18));
+        out += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+        out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    }
+}
+
+// Reads one character from text already known to be valid UTF-8.
+char32_t NextCodePoint(const std::string& text, size_t& i) {
+    const auto lead = static_cast<unsigned char>(text[i++]);
+    if (lead < 0x80) return lead;
+    const int extra = lead >= 0xF0 ? 3 : lead >= 0xE0 ? 2 : 1;
+    char32_t c = lead & (0x3F >> extra);
+    for (int k = 0; k < extra; ++k) c = (c << 6) | (static_cast<unsigned char>(text[i++]) & 0x3F);
+    return c;
+}
+
+// Fails on an odd length, an unpaired surrogate or a null character.
+bool DecodeUtf16(const std::string& bytes, size_t start, bool bigEndian, std::string& out) {
+    if ((bytes.size() - start) % 2 != 0) return false;
+    const auto unit = [&](size_t i) {
+        const auto a = static_cast<unsigned char>(bytes[i]);
+        const auto b = static_cast<unsigned char>(bytes[i + 1]);
+        return static_cast<char32_t>(bigEndian ? (a << 8) | b : (b << 8) | a);
+    };
+    out.clear();
+    for (size_t i = start; i < bytes.size(); i += 2) {
+        char32_t c = unit(i);
+        if (c == 0 || (c >= 0xDC00 && c <= 0xDFFF)) return false;
+        if (c >= 0xD800 && c <= 0xDBFF) {
+            if (i + 2 >= bytes.size()) return false;
+            const char32_t low = unit(i + 2);
+            if (low < 0xDC00 || low > 0xDFFF) return false;
+            c = 0x10000 + ((c - 0xD800) << 10) + (low - 0xDC00);
+            i += 2;
+        }
+        AppendUtf8(out, c);
+    }
+    return true;
+}
 
 // Scintilla holds the whole file in memory; larger files wait for proper support.
 constexpr std::uintmax_t kMaxFileSize = 512u * 1024u * 1024u;
@@ -174,6 +235,107 @@ LineEnding DetectLineEnding(const std::string& text, LineEnding fallback) {
     return lf >= cr ? LineEnding::LF : LineEnding::CR;
 }
 
+bool Decode(const std::string& bytes, std::string& text, Encoding& encoding, std::string& error) {
+    const char* const binary = "This looks like a binary file, so it was not opened.";
+
+    if (bytes.compare(0, 2, "\xFF\xFE") == 0 || bytes.compare(0, 2, "\xFE\xFF") == 0) {
+        const bool bigEndian = bytes[0] == '\xFE';
+        if (!DecodeUtf16(bytes, 2, bigEndian, text)) {
+            error = binary;
+            return false;
+        }
+        encoding = bigEndian ? Encoding::Utf16BeBom : Encoding::Utf16LeBom;
+        return true;
+    }
+
+    if (bytes.find('\0') != std::string::npos) {
+        // UTF-16 without a mark: mostly-Latin text has zeros on one side only.
+        size_t zeros[2] = {0, 0};
+        for (size_t i = 0; i < bytes.size(); ++i) {
+            if (bytes[i] == '\0') ++zeros[i % 2];
+        }
+        const bool bigEndian = zeros[0] > zeros[1];
+        const size_t most = std::max(zeros[0], zeros[1]);
+        const size_t least = std::min(zeros[0], zeros[1]);
+        if (most >= bytes.size() / 8 && most > 4 * least && DecodeUtf16(bytes, 0, bigEndian, text)) {
+            encoding = bigEndian ? Encoding::Utf16Be : Encoding::Utf16Le;
+            return true;
+        }
+        error = binary;
+        return false;
+    }
+
+    if (IsValidUtf8(bytes)) {
+        const bool bom = bytes.compare(0, 3, kUtf8Bom) == 0;
+        text = bom ? bytes.substr(3) : bytes;
+        encoding = bom ? Encoding::Utf8Bom : Encoding::Utf8;
+        return true;
+    }
+
+    text.clear();
+    text.reserve(bytes.size());
+    for (const char ch : bytes) {
+        const auto b = static_cast<unsigned char>(ch);
+        AppendUtf8(text, b >= 0x80 && b <= 0x9F ? kWindows1252[b - 0x80] : b);
+    }
+    encoding = Encoding::Windows1252;
+    return true;
+}
+
+bool Encode(const std::string& text, Encoding encoding, std::string& bytes, std::string& error) {
+    if (encoding == Encoding::Utf8) {
+        bytes = text;
+        return true;
+    }
+    if (encoding == Encoding::Utf8Bom) {
+        bytes = kUtf8Bom + text;
+        return true;
+    }
+    if (!IsValidUtf8(text)) {
+        error = "The text contains invalid characters. Choose UTF-8 in the Format menu.";
+        return false;
+    }
+
+    bytes.clear();
+    if (encoding == Encoding::Windows1252) {
+        for (size_t i = 0; i < text.size();) {
+            const char32_t c = NextCodePoint(text, i);
+            if (c < 0x80 || (c >= 0xA0 && c <= 0xFF)) {
+                bytes += static_cast<char>(c);
+                continue;
+            }
+            const auto* found = std::find(std::begin(kWindows1252), std::end(kWindows1252), c);
+            if (found == std::end(kWindows1252)) {
+                error = "Some characters cannot be saved as Windows-1252. "
+                        "Choose UTF-8 in the Format menu.";
+                return false;
+            }
+            bytes += static_cast<char>(0x80 + (found - std::begin(kWindows1252)));
+        }
+        return true;
+    }
+
+    const bool bigEndian = encoding == Encoding::Utf16Be || encoding == Encoding::Utf16BeBom;
+    const auto put = [&](char32_t unit) {
+        const char high = static_cast<char>((unit >> 8) & 0xFF);
+        const char low = static_cast<char>(unit & 0xFF);
+        bytes += bigEndian ? high : low;
+        bytes += bigEndian ? low : high;
+    };
+    if (encoding == Encoding::Utf16LeBom || encoding == Encoding::Utf16BeBom) put(0xFEFF);
+    for (size_t i = 0; i < text.size();) {
+        char32_t c = NextCodePoint(text, i);
+        if (c < 0x10000) {
+            put(c);
+        } else {
+            c -= 0x10000;
+            put(0xD800 + (c >> 10));
+            put(0xDC00 + (c & 0x3FF));
+        }
+    }
+    return true;
+}
+
 bool LoadDocument(const fs::path& path, Document& doc, std::string& error) {
     std::error_code ec;
     if (!fs::is_regular_file(path, ec)) {
@@ -201,20 +363,10 @@ bool LoadDocument(const fs::path& path, Document& doc, std::string& error) {
         return false;
     }
 
-    // Refuse anything that could not be saved back byte for byte.
-    if (bytes.find('\0') != std::string::npos) {
-        error = "This looks like a binary or UTF-16 file, which is not supported yet.";
-        return false;
-    }
-    if (!IsValidUtf8(bytes)) {
-        error = "This file is not UTF-8. Other encodings are not supported yet.";
-        return false;
-    }
-
-    doc.hasBom = bytes.compare(0, 3, kBom) == 0;
-    if (doc.hasBom) bytes.erase(0, 3);
-    doc.lineEnding = DetectLineEnding(bytes, doc.lineEnding);
-    doc.text = std::move(bytes);
+    std::string text;
+    if (!Decode(bytes, text, doc.encoding, error)) return false;
+    doc.lineEnding = DetectLineEnding(text, doc.lineEnding);
+    doc.text = std::move(text);
     return true;
 }
 
@@ -229,7 +381,9 @@ bool SaveDocument(const fs::path& path, const Document& doc, std::string& error)
             return false;
         }
     }
-    return WriteAndReplace(target, doc.hasBom ? kBom + doc.text : doc.text, error);
+    std::string bytes;
+    if (!Encode(doc.text, doc.encoding, bytes, error)) return false;
+    return WriteAndReplace(target, bytes, error);
 }
 
 }  // namespace simpletext

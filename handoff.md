@@ -1,27 +1,29 @@
 # Handoff
 
 ## Current State
-Milestone 1 (of 7) is written on branch `claude/bold-maxwell-wqza2x`: one window, one editor, open/save UTF-8, save prompt, line numbers, status bar, CI for Mac and Windows.
+Milestones 1 and 2 (of 7) are on branch `claude/bold-maxwell-wqza2x`: tabs, recent files, command line `file:line:col`, drag and drop, UTF-8/UTF-16/Windows-1252, line ending and encoding conversion.
 
 ## Recently Completed
-- 2026-12-30: plan written; user added command palette, find in files, JSON/XML tools to v1.
-- 2026-12-30: user said to build milestone 1. Built and run on Linux (tests pass; open, edit, save, close prompt checked).
+- 2026-12-30: milestone 1; user confirmed it on Windows (sharp after DPI fix).
+- 2026-12-30: milestone 2 built; checked on Linux (tests plus GUI run).
 
 ## Next Up / In Progress
-- User confirmed on Windows: builds, copy/paste work, text sharp after the DPI fix. Mac still untested.
-- Mac and Windows CI NOT yet verified: run 52809565802 sat queued 20+ min with no runner (cause unknown). Check it; user to try it on a Mac.
-- Milestone 2 (tabs, recent files, command line `file:line`, encodings) when the user asks.
+- User to try milestone 2 on Windows. Not testable here: drag and drop. Mac entirely untested (Finder open, Info.plist).
+- Mac/Windows CI never verified: first run sat queued with no runner (cause unknown).
+- Offered, not yet accepted: Consolas as the Windows editor font.
+- Gap: on Windows, each double-clicked file starts a new window (no single instance yet).
+- Milestone 3 (syntax coloring, language detection, folding, themes) when the user asks.
 
 ## Key Decisions & Gotchas
 - `wx.rc` embeds no manifest unless `wxUSE_RC_MANIFEST` is 1; we add the `.manifest` file as a CMake source instead.
 - wxWidgets comes from the 3.4.0 release tarball, pinned by SHA256 (it includes Scintilla/Lexilla).
-- Until milestone 2, non-UTF-8, UTF-16, binary and >512 MB files are refused rather than altered.
-- Finder "Open With" / double-click on Mac is not wired up yet (milestone 2).
+- Binary and >512 MB files are refused. Non-UTF-8 text without NULs opens as Windows-1252 (chosen over plan's Latin-1), which round-trips every byte.
+- Tab-key shortcuts use `wxEVT_CHAR_HOOK`: menu accelerators with Tab fail on GTK.
 - Linux stripped binary was about 12.7 MB; measure the real download sizes from CI artifacts.
 - JSON formatting must keep key order and number text: RapidJSON parse-numbers-as-strings mode. Expat checks XML because pugixml is lenient.
 - Alternatives that exist: Notepad Next, Nextpad++.
 
 ## Relevant Files
 - `PLAN.md`, `README.md`, `CLAUDE.md`
-- `src/file_io.*` (no wx), `src/main_window.*`, `src/app.cpp`
+- `src/file_io.*`, `src/file_argument.*` (no wx), `src/editor_tab.*`, `src/main_window.*`, `src/app.cpp`, `packaging/Info.plist.in`
 - `tests/file_io_test.cpp`, `.github/workflows/build.yml`
