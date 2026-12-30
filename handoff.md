@@ -8,7 +8,7 @@ Milestone 1 (of 7) is written on branch `claude/bold-maxwell-wqza2x`: one window
 - 2026-12-30: user said to build milestone 1. Built and run on Linux (tests pass; open, edit, save, close prompt checked).
 
 ## Next Up / In Progress
-- User built on Windows (copy/paste work) but text was blurry. DPI manifest fix pushed; awaiting their rebuild. Mac still untested.
+- User confirmed on Windows: builds, copy/paste work, text sharp after the DPI fix. Mac still untested.
 - Mac and Windows CI NOT yet verified: run 52809565802 sat queued 20+ min with no runner (cause unknown). Check it; user to try it on a Mac.
 - Milestone 2 (tabs, recent files, command line `file:line`, encodings) when the user asks.
 
