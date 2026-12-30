@@ -40,7 +40,11 @@ if(SIMPLETEXT_BUILD_APP)
     target_link_libraries(SimpleText PRIVATE simpletext_core wx::stc wx::core wx::base)
 
     if(WIN32)
-        target_sources(SimpleText PRIVATE src/app.rc)
+        # The manifest declares per-monitor DPI awareness. Without it Windows
+        # stretches the window on scaled displays and the text looks blurry.
+        target_sources(SimpleText PRIVATE
+            src/app.rc
+            "${wxwidgets_SOURCE_DIR}/include/wx/msw/wx_dpi_aware_pmv2.manifest")
     endif()
 
     set_target_properties(SimpleText PROPERTIES

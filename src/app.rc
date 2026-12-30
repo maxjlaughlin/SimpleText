@@ -1,3 +1,2 @@
-// Per-monitor DPI awareness, so text stays sharp on high resolution screens.
-#define wxUSE_DPI_AWARE_MANIFEST 2
+// Standard wxWidgets resources. The DPI manifest is added in CMakeLists.txt.
 #include "wx/msw/wx.rc"
