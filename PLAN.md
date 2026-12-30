@@ -1,7 +1,7 @@
 # SimpleText: design plan
 
 A small, fast, native text and code editor for macOS and Windows, in the spirit of Notepad++.
-Status: **plan only, nothing built yet.**
+Status: **milestone 1 built.** Features below describe the goal for version 1.
 
 ## Goals
 
@@ -105,8 +105,7 @@ cmake --build build --config Release
 ```
 
 The first build also downloads and compiles wxWidgets, so it takes several minutes.
-Later builds are much faster. These commands will work only after milestone 1.
-
+Later builds are much faster. 
 ## Distribution
 
 - Mac: `SimpleText.app` in a zip or DMG, Apple Silicon and Intel.

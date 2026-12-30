@@ -1,0 +1,59 @@
+cmake_minimum_required(VERSION 3.24)
+
+# Must be set before project() to take effect on macOS.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS to support")
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+project(SimpleText VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+option(SIMPLETEXT_BUILD_APP "Build the editor (downloads wxWidgets)" ON)
+
+include(CTest)
+
+add_library(simpletext_core STATIC src/file_io.cpp)
+target_include_directories(simpletext_core PUBLIC src)
+
+if(SIMPLETEXT_BUILD_APP)
+    # Static libraries only, without the parts of wxWidgets the editor never uses.
+    set(wxBUILD_SHARED OFF CACHE BOOL "")
+    set(wxBUILD_USE_STATIC_RUNTIME ON CACHE BOOL "")
+    set(wxUSE_WEBVIEW OFF CACHE BOOL "")
+    set(wxUSE_MEDIACTRL OFF CACHE BOOL "")
+    set(wxUSE_OPENGL OFF CACHE STRING "")
+    set(wxUSE_LIBTIFF OFF CACHE STRING "")
+
+    include(FetchContent)
+    FetchContent_Declare(wxWidgets
+        URL https://github.com/wxWidgets/wxWidgets/releases/download/v3.4.0/wxWidgets-3.4.0.tar.bz2
+        URL_HASH SHA256=e23668b201f7be4379db70006e307414657a1739300c3720f5915947533031f9
+        DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+        EXCLUDE_FROM_ALL
+        SYSTEM
+    )
+    FetchContent_MakeAvailable(wxWidgets)
+
+    add_executable(SimpleText WIN32 MACOSX_BUNDLE src/app.cpp src/main_window.cpp)
+    target_link_libraries(SimpleText PRIVATE simpletext_core wx::stc wx::core wx::base)
+
+    if(WIN32)
+        target_sources(SimpleText PRIVATE src/app.rc)
+    endif()
+
+    set_target_properties(SimpleText PROPERTIES
+        MACOSX_BUNDLE_BUNDLE_NAME "SimpleText"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.maxjlaughlin.simpletext"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+    )
+endif()
+
+if(BUILD_TESTING)
+    add_executable(file_io_test tests/file_io_test.cpp)
+    target_link_libraries(file_io_test PRIVATE simpletext_core)
+    add_test(NAME file_io COMMAND file_io_test)
+endif()
